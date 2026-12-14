@@ -44,6 +44,7 @@ function queueItem(id: string, status: QueueItemStatus, exportSettings = setting
       interfaceLanguage: 'en_US',
       cookiesBrowser: 'none',
       alwaysOnTop: false,
+      compactMode: false,
       clipboardPrefetchEnabled: true,
       cacheLimitMb: 50,
       historyLimitItems: 500,

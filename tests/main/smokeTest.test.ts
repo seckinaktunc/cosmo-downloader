@@ -2,7 +2,10 @@ import { EventEmitter } from 'events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attachSmokeTestHandlers } from '../../src/main/smokeTest';
 
-function createSmokeTestWindow() {
+function createSmokeTestWindow(): {
+  mainWindow: EventEmitter & { webContents: EventEmitter };
+  webContents: EventEmitter;
+} {
   const webContents = new EventEmitter() as EventEmitter & {
     on: EventEmitter['on'];
     once: EventEmitter['once'];

@@ -58,6 +58,13 @@ describe('mergeSettings', () => {
     expect(mergeSettings(defaults, {}).createFolderPerDownload).toBe(false);
   });
 
+  it('defaults compact mode to off and rejects invalid persisted values', () => {
+    const defaults = createDefaultSettings('/downloads');
+    expect(mergeSettings(defaults, {}).compactMode).toBe(false);
+    expect(mergeSettings(defaults, { compactMode: 'true' }).compactMode).toBe(false);
+    expect(mergeSettings(defaults, { compactMode: true }).compactMode).toBe(true);
+  });
+
   it('ignores legacy always-ask and removed section keys', () => {
     const defaults = createDefaultSettings('/downloads');
 
@@ -139,11 +146,12 @@ describe('SettingsService persistence', () => {
     const filePath = createTempSettingsPath();
     const service = new SettingsService(filePath);
 
-    await service.update({ alwaysOnTop: true, interfaceLanguage: 'tr_TR' });
+    await service.update({ alwaysOnTop: true, compactMode: true, interfaceLanguage: 'tr_TR' });
 
     const reloaded = new SettingsService(filePath);
     expect(reloaded.get()).toMatchObject({
       alwaysOnTop: true,
+      compactMode: true,
       interfaceLanguage: 'tr_TR'
     });
 

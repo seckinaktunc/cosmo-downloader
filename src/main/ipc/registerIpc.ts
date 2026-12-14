@@ -7,6 +7,7 @@ import type {
   CancelMetadataRequest,
   ChooseOutputPathRequest,
   ChooseOutputPathResult,
+  CompactModeRequest,
   HistoryListRequest,
   HistoryBulkRequest,
   HistoryExportSettingsUpdateRequest,
@@ -49,6 +50,7 @@ import {
 } from '../services/thumbnailService';
 import { ScrubPreviewService } from '../services/scrubPreviewService';
 import { fail, ok } from '../utils/ipcResult';
+import { CompactWindowController } from '../windows/compactWindowController';
 
 function getOpenablePath(targetPath: string): string | null {
   if (existsSync(targetPath) && statSync(targetPath).isDirectory()) {
@@ -65,6 +67,7 @@ export type RegisteredServices = {
 };
 
 export function registerIpcHandlers(): RegisteredServices {
+  const compactWindows = new WeakMap<BrowserWindow, CompactWindowController>();
   const settingsService = new SettingsService();
   const cacheBudgetCoordinator = new CacheBudgetCoordinator(
     settingsService.get().cacheLimitMb * 1024 * 1024
@@ -392,6 +395,7 @@ export function registerIpcHandlers(): RegisteredServices {
     if (action === 'minimize') {
       window.minimize();
     } else if (action === 'toggleMaximize') {
+      if (compactWindows.get(window)?.enabled) return ok(null);
       if (window.isMaximized()) {
         window.unmaximize();
       } else {
@@ -420,6 +424,8 @@ export function registerIpcHandlers(): RegisteredServices {
       return fail('NOT_FOUND', 'Window not found.');
     }
 
+    if (compactWindows.get(window)?.enabled) return ok(null);
+
     const normalizedHeight = Math.max(1, Math.round(height));
     const [currentMinWidth, currentMinHeight] = window.getMinimumSize();
     if (currentMinHeight === normalizedHeight) {
@@ -435,6 +441,29 @@ export function registerIpcHandlers(): RegisteredServices {
       }
     }
 
+    return ok(null);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.window.setCompactMode, (event, request: CompactModeRequest) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (window == null) return fail('NOT_FOUND', 'Window not found.');
+    if (
+      !request ||
+      typeof request.enabled !== 'boolean' ||
+      (request.enabled &&
+        (typeof request.contentHeight !== 'number' ||
+          !Number.isFinite(request.contentHeight) ||
+          request.contentHeight <= 0))
+    ) {
+      return fail('VALIDATION_ERROR', 'Compact mode requires a positive content height.');
+    }
+
+    let controller = compactWindows.get(window);
+    if (!controller) {
+      controller = new CompactWindowController(window);
+      compactWindows.set(window, controller);
+    }
+    controller.setCompactMode(request);
     return ok(null);
   });
 

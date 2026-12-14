@@ -41,6 +41,7 @@ const settings: AppSettings = {
   interfaceLanguage: 'en_US',
   cookiesBrowser: 'none',
   alwaysOnTop: false,
+  compactMode: false,
   clipboardPrefetchEnabled: true,
   cacheLimitMb: 50,
   historyLimitItems: 500,
@@ -247,9 +248,7 @@ describe('HistoryService', () => {
 
   it('reuses the same entry id for direct history downloads and marks it started immediately', async () => {
     let emitProgress: ((progress: DownloadProgress) => void) | undefined;
-    let resolveDownload:
-      | ((value: { ok: true; data: DownloadProgress }) => void)
-      | undefined;
+    let resolveDownload: ((value: { ok: true; data: DownloadProgress }) => void) | undefined;
     const downloadService = {
       isActive: vi.fn(() => false),
       start: vi.fn().mockImplementation(

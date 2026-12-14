@@ -11,6 +11,7 @@ const settings: AppSettings = {
   interfaceLanguage: 'en_US',
   cookiesBrowser: 'none',
   alwaysOnTop: false,
+  compactMode: false,
   clipboardPrefetchEnabled: true,
   cacheLimitMb: 50,
   historyLimitItems: 500,

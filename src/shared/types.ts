@@ -64,6 +64,7 @@ export type AppSettings = {
   interfaceLanguage: string;
   cookiesBrowser: CookieBrowser;
   alwaysOnTop: boolean;
+  compactMode: boolean;
   clipboardPrefetchEnabled: boolean;
   cacheLimitMb: number;
   historyLimitItems: number;
@@ -71,6 +72,8 @@ export type AppSettings = {
 };
 
 export type SettingsUpdate = Partial<AppSettings>;
+
+export type CompactModeRequest = { enabled: false } | { enabled: true; contentHeight: number };
 
 export type VideoFormat = {
   id: string;
@@ -240,12 +243,7 @@ export type AppEnvironment = {
 export type WindowAction = 'minimize' | 'toggleMaximize' | 'close';
 
 export type QueueItemStatus =
-  | 'pending'
-  | 'active'
-  | 'paused'
-  | 'completed'
-  | 'failed'
-  | 'cancelled';
+  'pending' | 'active' | 'paused' | 'completed' | 'failed' | 'cancelled';
 
 export type QueueItem = {
   id: string;
@@ -310,11 +308,7 @@ export type QueueItemRequest = {
 export type FetchHistoryStatus = 'fetched' | 'fetch_failed';
 
 export type DownloadHistoryStatus =
-  | FetchHistoryStatus
-  | 'started'
-  | 'completed'
-  | 'failed'
-  | 'cancelled';
+  FetchHistoryStatus | 'started' | 'completed' | 'failed' | 'cancelled';
 
 export type DownloadHistoryEntry = {
   id: string;
@@ -421,5 +415,4 @@ export type UpdateState = {
 };
 
 export type SplashEvent =
-  | { kind: 'show-continue-link' }
-  | { kind: 'auto-close-soon'; reason: 'error'; delayMs: number };
+  { kind: 'show-continue-link' } | { kind: 'auto-close-soon'; reason: 'error'; delayMs: number };

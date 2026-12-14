@@ -23,6 +23,7 @@ const settings: AppSettings = {
   interfaceLanguage: 'en_US',
   cookiesBrowser: 'none',
   alwaysOnTop: false,
+  compactMode: false,
   clipboardPrefetchEnabled: true,
   cacheLimitMb: 50,
   historyLimitItems: 500,
@@ -91,13 +92,7 @@ function installHistoryMock(initialEntries: DownloadHistoryEntry[]): {
     return ok<null>(null);
   });
   const updateExportSettingsMock = vi.fn(
-    async ({
-      entryId,
-      exportSettings
-    }: {
-      entryId: string;
-      exportSettings: ExportSettings;
-    }) => {
+    async ({ entryId, exportSettings }: { entryId: string; exportSettings: ExportSettings }) => {
       entries = entries.map((entry) =>
         entry.id === entryId ? { ...entry, exportSettings } : entry
       );

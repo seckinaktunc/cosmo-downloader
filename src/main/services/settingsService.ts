@@ -84,6 +84,7 @@ export function mergeSettings(defaults: AppSettings, saved: unknown): AppSetting
         ? (saved.cookiesBrowser as AppSettings['cookiesBrowser'])
         : defaults.cookiesBrowser,
     alwaysOnTop: typeof saved.alwaysOnTop === 'boolean' ? saved.alwaysOnTop : defaults.alwaysOnTop,
+    compactMode: typeof saved.compactMode === 'boolean' ? saved.compactMode : defaults.compactMode,
     clipboardPrefetchEnabled:
       typeof saved.clipboardPrefetchEnabled === 'boolean'
         ? saved.clipboardPrefetchEnabled

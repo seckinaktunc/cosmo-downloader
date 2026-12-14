@@ -7,6 +7,7 @@ import type {
   FetchMetadataResponse,
   ChooseOutputPathRequest,
   ChooseOutputPathResult,
+  CompactModeRequest,
   CookieBrowserOption,
   DownloadLogAppend,
   DownloadLogReadRequest,
@@ -145,6 +146,7 @@ export type CosmoApi = {
     toggleMaximize: () => Promise<IpcResult<null>>;
     close: () => Promise<IpcResult<null>>;
     setAlwaysOnTop: (enabled: boolean) => Promise<IpcResult<null>>;
+    setCompactMode: (request: CompactModeRequest) => Promise<IpcResult<null>>;
     setMinimumHeight: (height: number) => Promise<IpcResult<null>>;
   };
 };
@@ -269,6 +271,7 @@ const api: CosmoApi = {
     toggleMaximize: () => windowAction('toggleMaximize'),
     close: () => windowAction('close'),
     setAlwaysOnTop: (enabled) => invoke<null>(IPC_CHANNELS.window.setAlwaysOnTop, enabled),
+    setCompactMode: (request) => invoke<null>(IPC_CHANNELS.window.setCompactMode, request),
     setMinimumHeight: (height) => invoke<null>(IPC_CHANNELS.window.setMinimumHeight, height)
   }
 };
