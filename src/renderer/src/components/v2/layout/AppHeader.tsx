@@ -1,36 +1,21 @@
 import { Button } from '@renderer/components/v2/ui/Button';
 import DownloadButton from '@renderer/components/v2/ui/DownloadButton';
 import { Icon } from '@renderer/components/v2/ui/Icon';
-import { InputGroup, InputGroupAddon } from '@renderer/components/v2/ui/InputGroup';
 import Thumbnail from '@renderer/components/v2/ui/Thumbnail';
-import { UrlInput } from '@renderer/components/v2/ui/UrlInput';
 import { useDisplayMetadata } from '@renderer/hooks/useDisplayMetadata';
-import { getMetadataAutoFetchKey } from '@renderer/lib/metadataAutoFetch';
-import { readValidClipboardUrl } from '@renderer/lib/urlInput';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { useVideoStore } from '@renderer/stores/videoStore';
 import { cn } from 'cn';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { SearchBar } from '../search/SearchBar';
 import { useTranslation } from 'react-i18next';
 
 export default function AppHeader(): React.JSX.Element {
   const { t } = useTranslation();
   const settings = useSettingsStore((state) => state.settings);
-  const url = useVideoStore((state) => state.url);
-  const setUrl = useVideoStore((state) => state.setUrl);
-  const clear = useVideoStore((state) => state.clear);
-  const fetchMetadata = useVideoStore((state) => state.fetchMetadata);
-  const stage = useVideoStore((state) => state.stage);
-  const resetDownload = useDownloadStore((state) => state.reset);
   const activeQueueItemId = useQueueStore((state) => state.activeItemId);
   const updateSettings = useSettingsStore((state) => state.update);
   const environment = useSettingsStore((state) => state.environment);
-  const [clipboardUrl, setClipboardUrl] = useState<string | null>(null);
-  const urlInputRef = useRef<HTMLInputElement>(null);
-  const latestSettingsRef = useRef(settings);
-  const metadataAutoFetchKey = getMetadataAutoFetchKey(url, settings);
   const metadata = useVideoStore((state) => state.metadata);
   const displayMetadata = useDisplayMetadata();
   const queueItems = useQueueStore((state) => state.items);
@@ -39,79 +24,6 @@ export default function AppHeader(): React.JSX.Element {
   const isMac = environment?.platform === 'darwin';
   const isWindows = environment?.platform === 'win32';
   const compactMode = settings?.compactMode ?? false;
-
-  const refreshClipboardUrl = useCallback(async (): Promise<string | null> => {
-    if (url.trim().length > 0) {
-      setClipboardUrl(null);
-      return null;
-    }
-
-    const nextClipboardUrl = await readValidClipboardUrl();
-    setClipboardUrl(nextClipboardUrl);
-    return nextClipboardUrl;
-  }, [url]);
-
-  useEffect(() => {
-    latestSettingsRef.current = settings;
-  }, [settings]);
-
-  useEffect(() => {
-    if (!isWindows) return;
-    return window.cosmo.window.onTitleBarMouseDown(() => urlInputRef.current?.blur());
-  }, [isWindows]);
-
-  useEffect(() => {
-    if (!metadataAutoFetchKey) return;
-
-    const timer = window.setTimeout(() => {
-      const latestSettings = latestSettingsRef.current;
-      if (latestSettings) {
-        void fetchMetadata(latestSettings);
-      }
-    }, 600);
-
-    return () => window.clearTimeout(timer);
-  }, [fetchMetadata, metadataAutoFetchKey]);
-
-  useEffect(() => {
-    const refresh = (): void => {
-      void refreshClipboardUrl();
-    };
-    const timer = window.setTimeout(refresh, 0);
-    window.addEventListener('focus', refresh);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('focus', refresh);
-    };
-  }, [refreshClipboardUrl]);
-
-  const handleUrlChange = (nextUrl: string): void => {
-    setUrl(nextUrl);
-    if (!activeQueueItemId) {
-      resetDownload();
-    }
-  };
-
-  const handleClear = (): void => {
-    clear();
-    if (!activeQueueItemId) resetDownload();
-  };
-
-  const handlePaste = async (): Promise<void> => {
-    const nextClipboardUrl = clipboardUrl ?? (await refreshClipboardUrl());
-    if (!nextClipboardUrl) return;
-
-    handleUrlChange(nextClipboardUrl);
-  };
-
-  const handleSearchAction = (): void => {
-    if (url.trim().length > 0) {
-      handleClear();
-      return;
-    }
-
-    void handlePaste();
-  };
 
   const toggleAlwaysOnTop = async (): Promise<void> => {
     if (!settings) return;
@@ -126,21 +38,6 @@ export default function AppHeader(): React.JSX.Element {
     const compactMode = !settings.compactMode;
     await updateSettings({ compactMode });
   };
-
-  const actionIcon =
-    stage === 'fetching_metadata'
-      ? 'spinner'
-      : url.trim().length > 0
-        ? 'close'
-        : clipboardUrl
-          ? 'paste'
-          : 'search';
-  const actionLabel =
-    url.trim().length > 0
-      ? t('actions.clear')
-      : clipboardUrl
-        ? t('actions.paste')
-        : t('search.action');
 
   return (
     <header
@@ -202,33 +99,7 @@ export default function AppHeader(): React.JSX.Element {
             className="h-12 rounded-e-none"
           />
         )}
-        <InputGroup
-          className={cn(
-            'no-drag select-text w-full h-full bg-foreground/5!',
-            compactMode && 'rounded-s-none rounded-e-none border-x-0'
-          )}
-        >
-          <UrlInput
-            ref={urlInputRef}
-            id="inline-end-input"
-            type="url"
-            placeholder={t('search.placeholder')}
-            value={url}
-            onChange={(event) => handleUrlChange(event.currentTarget.value)}
-            aria-label={t('search.placeholder')}
-            onFocus={() => void refreshClipboardUrl()}
-          />
-          <InputGroupAddon align="inline-end" className="p-0 px-2">
-            <Button
-              icon={stage === 'fetching_metadata' ? 'spinner' : actionIcon}
-              size="icon"
-              variant="ghost"
-              onClick={handleSearchAction}
-              tooltip={actionLabel}
-              aria-label={actionLabel}
-            />
-          </InputGroupAddon>
-        </InputGroup>
+        <SearchBar compact={compactMode} isWindows={isWindows} />
         {compactMode && <DownloadButton compact />}
       </div>
       {compactMode && (

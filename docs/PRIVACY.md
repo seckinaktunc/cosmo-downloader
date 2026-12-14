@@ -1,6 +1,6 @@
 # Privacy Policy
 
-*Last updated: 2026-05-13*
+*Last updated: 2026-12-14*
 
 Cosmo Downloader is designed to be a **local-only tool**. This document explains what the app does and does not do with your data. It is written to match the actual behavior of the code, not marketing claims.
 
@@ -8,7 +8,7 @@ Cosmo Downloader is designed to be a **local-only tool**. This document explains
 
 - **No telemetry.** No analytics, no crash reporting, no SDKs phoning home.
 - **No account required.** You never log in to us, because there is no "us" server.
-- All your data (preferences, queue, history, logs) stays on your computer.
+- Preferences, queue, history, and logs stay on your computer. V2 sends search terms to the platform you choose as you type.
 
 ## What the app does NOT do
 
@@ -26,13 +26,13 @@ Cosmo Downloader does not:
 The application initiates these specific network calls on your behalf:
 
 1. **Update checks** - the app queries GitHub Releases for this repository to see if a newer version exists. You can disable auto-update in **Preferences**. Disabling it stops the check entirely.
-2. **Thumbnail downloads** - when `yt-dlp` returns video metadata, the app may fetch the video's thumbnail image from whatever URL `yt-dlp` provided, usually the source platform's CDN. This only happens for URLs you add.
+2. **Thumbnail downloads** - Cosmo may load images from the source platform or its CDN for previews, saved items, and V2 search results.
 
 That is the full list.
 
 ## Network calls yt-dlp makes on your behalf
 
-When you add a URL and start a download, the bundled `yt-dlp` binary makes the network requests required to resolve and retrieve that content. That typically means:
+When you add a URL or start a download, the bundled `yt-dlp` binary makes the network requests required to resolve and retrieve that content. That typically means:
 
 - Requests to the video platform you pasted (for example YouTube, TikTok, or Vimeo).
 - Any follow-up requests `yt-dlp` needs, such as CDN requests or stream manifest lookups.
@@ -40,6 +40,14 @@ When you add a URL and start a download, the bundled `yt-dlp` binary makes the n
 These requests are made by `yt-dlp` directly. The Cosmo UI does not proxy, inspect, or modify them. `yt-dlp` behavior is governed by its own project and documentation.
 
 When `yt-dlp` needs a JavaScript runtime for site extraction, Cosmo supplies bundled Deno locally. That does not create a separate developer-facing network channel. It remains part of `yt-dlp`'s own retrieval flow.
+
+## Search in the V2 development interface
+
+In the full V2 window, `yt-dlp` sends your query to the selected platform (YouTube, YouTube Music, or SoundCloud) after you type at least three characters and pause for 600 ms. Enter and the search button submit immediately, including shorter queries. The platform may receive partial queries even if you never select a result. Search runs without browser cookie import. Opening a media link uses your usual cookie preference.
+
+Cosmo matches Queue and History items locally. The **Include** checkboxes change which local results appear. They do not turn off online search.
+
+Cosmo saves the last ten searches you submit or select a result from. To remove a search, focus the empty URL bar and use the remove button next to the entry. **Clear all** removes all recent searches from this profile.
 
 ## Local data stored on your machine
 
@@ -55,6 +63,7 @@ Typical contents:
 settings.json  - your preferences (codec defaults, cookie source, update settings, etc.)
 queue.json     - pending download queue, persisted across restarts
 history.json   - completed download history
+search.json    - V2 search platform, Queue and History checkboxes, and recent searches
 logs/          - per-download logs from yt-dlp and FFmpeg
 ```
 

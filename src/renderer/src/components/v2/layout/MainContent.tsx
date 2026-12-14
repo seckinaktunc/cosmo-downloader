@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@renderer/components/v
 import React from 'react';
 import type { ExportSettings as ExportSettingsValues } from '../../../../../shared/types';
 import { useActiveExportSettings } from '@renderer/hooks/useActiveExportSettings';
+import { useUiStore } from '@renderer/stores/uiStore';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -158,7 +159,8 @@ type MainContentTabItem = Omit<ContentTabItem, 'id' | 'icon'> & {
 };
 
 export default function MainContent(): React.JSX.Element {
-  const [activeTab, setActiveTab] = React.useState('exportSettings');
+  const activeTab = useUiStore((state) => state.activeContent) ?? 'exportSettings';
+  const setActiveTab = useUiStore((state) => state.setActiveContent);
   const { editable, metadata, exportSettings, updateExportSettings } = useActiveExportSettings();
 
   const applyPreset = (preset: ExportPreset): void => {
@@ -186,7 +188,10 @@ export default function MainContent(): React.JSX.Element {
         <ResizablePanel defaultSize="70%" minSize="50%">
           <Tabs
             value={activeTab}
-            onValueChange={setActiveTab}
+            onValueChange={(value) => {
+              if (value === 'exportSettings' || value === 'preferences' || value === 'logs')
+                setActiveTab(value);
+            }}
             className="size-full gap-0 bg-background/25 rounded-lg border overflow-hidden"
           >
             <TabsList className="grid grid-cols-[1fr_1fr_auto]">
