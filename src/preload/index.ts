@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc';
 import type {
+  LocalSearchRequest,
+  LocalSearchResults,
+  SearchPage,
+  SearchRequest,
+  SearchSettings
+} from '../shared/search';
+import type {
   AppEnvironment,
   AppSettings,
   CancelMetadataRequest,
@@ -48,6 +55,13 @@ import type {
 type Unsubscribe = () => void;
 
 export type CosmoApi = {
+  search: {
+    online: (request: SearchRequest) => Promise<IpcResult<SearchPage>>;
+    cancel: (requestId: string) => Promise<IpcResult<null>>;
+    local: (request: LocalSearchRequest) => Promise<IpcResult<LocalSearchResults>>;
+    getSettings: () => Promise<IpcResult<SearchSettings>>;
+    saveSettings: (settings: SearchSettings) => Promise<IpcResult<null>>;
+  };
   app: {
     getEnvironment: () => Promise<IpcResult<AppEnvironment>>;
   };
@@ -167,6 +181,13 @@ function windowAction(action: WindowAction): Promise<IpcResult<null>> {
 }
 
 const api: CosmoApi = {
+  search: {
+    online: (request) => invoke(IPC_CHANNELS.search.online, request),
+    cancel: (requestId) => invoke(IPC_CHANNELS.search.cancel, requestId),
+    local: (request) => invoke(IPC_CHANNELS.search.local, request),
+    getSettings: () => invoke(IPC_CHANNELS.search.getSettings),
+    saveSettings: (settings) => invoke(IPC_CHANNELS.search.saveSettings, settings)
+  },
   app: {
     getEnvironment: () => invoke<AppEnvironment>(IPC_CHANNELS.app.environment)
   },

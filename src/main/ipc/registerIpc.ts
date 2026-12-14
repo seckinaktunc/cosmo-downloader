@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { existsSync, statSync } from 'fs';
 import { dirname, join, parse } from 'path';
 import { IPC_CHANNELS } from '../../shared/ipc';
+import type { LocalSearchRequest, SearchRequest, SearchSettings } from '../../shared/search';
 import type {
   AppEnvironment,
   CancelMetadataRequest,
@@ -37,6 +38,7 @@ import { VideoMetadataService } from '../services/videoMetadataService';
 import { DownloadService } from '../services/downloadService';
 import { HistoryService } from '../services/historyService';
 import { QueueService } from '../services/queueService';
+import { SearchService } from '../services/searchService';
 import { getReleasePageUrl, UpdateService } from '../services/updateService';
 import { requestContinueWithoutUpdate } from '../services/splashController';
 import { createUniquePath } from '../services/filename';
@@ -90,6 +92,12 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
     () => settingsService.get().historyLimitItems
   );
   const queueService = new QueueService(downloadService, historyService);
+  const searchService = new SearchService(
+    binaryService,
+    queueService,
+    historyService,
+    join(app.getPath('userData'), 'search.json')
+  );
   const updateService = new UpdateService(settingsService, {
     isMediaBusy: () => downloadService.isActive() || queueService.hasActiveItem()
   });
@@ -105,6 +113,7 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
     metadataCoordinator.dispose();
     void Promise.allSettled([
       queueService.dispose(),
+      searchService.dispose(),
       historyService.dispose(),
       settingsService.dispose()
     ]).finally(() => {
@@ -122,6 +131,21 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
     };
     return ok(environment);
   });
+
+  ipcMain.handle(IPC_CHANNELS.search.online, (_event, request: SearchRequest) =>
+    searchService.search(request)
+  );
+  ipcMain.handle(IPC_CHANNELS.search.cancel, (_event, requestId: string) => {
+    searchService.cancel(requestId);
+    return ok(null);
+  });
+  ipcMain.handle(IPC_CHANNELS.search.local, (_event, request: LocalSearchRequest) =>
+    searchService.local(request)
+  );
+  ipcMain.handle(IPC_CHANNELS.search.getSettings, () => ok(searchService.getSettings()));
+  ipcMain.handle(IPC_CHANNELS.search.saveSettings, (_event, settings: SearchSettings) =>
+    searchService.saveSettings(settings)
+  );
 
   ipcMain.handle(IPC_CHANNELS.settings.get, () => ok(settingsService.get()));
 

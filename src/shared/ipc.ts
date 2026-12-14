@@ -1,4 +1,11 @@
 export const IPC_CHANNELS = {
+  search: {
+    online: 'search:online',
+    cancel: 'search:cancel',
+    local: 'search:local',
+    getSettings: 'search:get-settings',
+    saveSettings: 'search:save-settings'
+  },
   app: {
     environment: 'app:environment'
   },
