@@ -1,4 +1,6 @@
 @import 'tailwindcss';
+@source not './components/v2';
+@source not './v2';
 
 @theme static {
   --font-sans: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;

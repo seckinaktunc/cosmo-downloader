@@ -1,6 +1,7 @@
 node_modules
 dist
 out
+out-v2
 .DS_Store
 .eslintcache
 *.log*

@@ -7,6 +7,7 @@
     "src/preload/*.d.ts",
     "src/shared/**/*"
   ],
+  "exclude": ["src/renderer/src/components/v2/**/*", "src/renderer/src/v2/**/*"],
   "compilerOptions": {
     "composite": true,
     "noEmit": true,
