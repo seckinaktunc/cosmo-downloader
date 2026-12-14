@@ -5,6 +5,7 @@ import { useQueueStore } from '../stores/queueStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { useUpdateStore } from '../stores/updateStore';
 import { useVideoStore } from '../stores/videoStore';
+import { useSearchStore } from './searchStore';
 
 // Connect the existing services without importing any of the V1 UI components.
 export function useAppServices(): void {
@@ -19,6 +20,8 @@ export function useAppServices(): void {
   const subscribeToVideo = useVideoStore((state) => state.subscribe);
 
   useEffect(() => {
+    const search = useSearchStore.getState();
+    void search.load();
     void loadSettings();
     void loadQueue();
     void loadHistory();
@@ -28,6 +31,17 @@ export function useAppServices(): void {
     subscribeToHistory();
     subscribeToUpdates();
     subscribeToVideo();
+    const stopQueue = useQueueStore.subscribe((state, previous) => {
+      if (state.items !== previous.items) void search.refreshLocal();
+    });
+    const stopHistory = useHistoryStore.subscribe((state, previous) => {
+      if (state.entries !== previous.entries) void search.refreshLocal();
+    });
+    return () => {
+      stopQueue();
+      stopHistory();
+      search.dismiss();
+    };
   }, [
     loadSettings,
     loadQueue,
