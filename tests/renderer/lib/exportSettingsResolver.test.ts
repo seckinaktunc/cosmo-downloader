@@ -109,9 +109,38 @@ describe('exportSettingsResolver', () => {
     });
 
     expect(resolved.exportSettings).toBe(settings);
+    expect(resolved.downloadedPath).toBeUndefined();
     expect(resolved.locationDisplayPath).toBe(settings.savePath);
     expect(resolved.locationDisplayMode).toBe('effective');
     expect(resolved.readOnly).toBe(false);
+  });
+
+  it('reveals the completed file only for the preview request that produced it', () => {
+    const entry = { ...historyEntry('preview'), outputPath: '/downloads/example (1).mkv' };
+    const resolvePreview = (requestId: string): ReturnType<typeof resolveExportSettingsTarget> =>
+      resolveExportSettingsTarget({
+        activeTarget: { type: 'preview' },
+        previewMetadata: { ...entry.metadata, requestId },
+        previewExportSettings: settings,
+        queueItems: [],
+        historyEntries: [entry]
+      });
+
+    expect(resolvePreview(entry.metadata.requestId).downloadedPath).toBe(entry.outputPath);
+    expect(resolvePreview('fresh-request').downloadedPath).toBeUndefined();
+  });
+
+  it('uses the actual output for a completed queue item', () => {
+    const item = { ...queueItem('queued', 'completed'), outputPath: '/downloads/final (2).mp4' };
+    const resolved = resolveExportSettingsTarget({
+      activeTarget: { type: 'queue', itemId: item.id },
+      previewMetadata: null,
+      previewExportSettings: DEFAULT_EXPORT_SETTINGS,
+      queueItems: [item],
+      historyEntries: []
+    });
+
+    expect(resolved.downloadedPath).toBe(item.outputPath);
   });
 
   it('keeps completed history entries read-only', () => {
@@ -128,6 +157,7 @@ describe('exportSettingsResolver', () => {
     });
 
     expect(resolved.exportSettings).toBe(settings);
+    expect(resolved.downloadedPath).toBe(entry.outputPath);
     expect(resolved.locationDisplayPath).toBe(entry.outputPath);
     expect(resolved.locationDisplayMode).toBe('raw');
     expect(resolved.readOnly).toBe(true);
@@ -135,10 +165,8 @@ describe('exportSettingsResolver', () => {
   });
 
   it('falls back to the saved export path when history output path is unavailable', () => {
-    const entry = {
-      ...historyEntry('history'),
-      outputPath: undefined
-    };
+    const entry = historyEntry('history');
+    entry.settings.createFolderPerDownload = true;
     const resolved = resolveExportSettingsTarget({
       activeTarget: { type: 'history', entryId: entry.id },
       previewMetadata: metadata('preview'),
@@ -149,6 +177,7 @@ describe('exportSettingsResolver', () => {
 
     expect(resolved.locationDisplayPath).toBe(settings.savePath);
     expect(resolved.locationDisplayMode).toBe('effective');
+    expect(resolved.downloadedPath).toBe('/downloads/example/example.mkv');
     expect(resolved.readOnly).toBe(true);
   });
 
@@ -191,6 +220,7 @@ describe('exportSettingsResolver', () => {
 
       expect(resolved.readOnly).toBe(false);
       expect(resolved.editable).toBe(true);
+      expect(resolved.downloadedPath).toBeUndefined();
     }
   );
 

@@ -8,11 +8,13 @@ import type {
   VideoMetadata
 } from '../../../shared/types';
 import type { ActiveExportTarget } from '../stores/uiStore';
+import { getEffectiveSavePath } from './outputPath';
 
 export type ResolvedExportSettingsTarget = {
   target: ActiveExportTarget | null;
   metadata: VideoMetadata | null;
   exportSettings: ExportSettings;
+  downloadedPath?: string;
   locationDisplayPath?: string;
   locationDisplayMode: 'effective' | 'raw';
   readOnly: boolean;
@@ -30,6 +32,18 @@ type ExportSettingsTargetLabels = {
 export function isQueueExportEditable(status: QueueItemStatus): boolean {
   return (
     status === 'pending' || status === 'paused' || status === 'failed' || status === 'cancelled'
+  );
+}
+
+function getDownloadedPath(item: QueueItem | DownloadHistoryEntry): string | undefined {
+  if (item.status !== 'completed') return undefined;
+  return (
+    item.outputPath ??
+    getEffectiveSavePath(
+      item.exportSettings.savePath,
+      item.exportSettings.outputFormat,
+      item.settings.createFolderPerDownload
+    )
   );
 }
 
@@ -55,6 +69,7 @@ export function resolveExportSettingsTarget({
         target: activeTarget,
         metadata: item.metadata,
         exportSettings: item.exportSettings,
+        downloadedPath: getDownloadedPath(item),
         locationDisplayPath: item.exportSettings.savePath,
         locationDisplayMode: 'effective',
         readOnly: !editable,
@@ -71,6 +86,7 @@ export function resolveExportSettingsTarget({
         target: activeTarget,
         metadata: entry.metadata,
         exportSettings: entry.exportSettings,
+        downloadedPath: getDownloadedPath(entry),
         locationDisplayPath: entry.outputPath ?? entry.exportSettings.savePath,
         locationDisplayMode: entry.outputPath ? 'raw' : 'effective',
         readOnly: !editable,
@@ -80,10 +96,16 @@ export function resolveExportSettingsTarget({
   }
 
   if (previewMetadata) {
+    // A fresh fetch of the same URL must still allow a new destination.
+    const completed = historyEntries.find(
+      (entry) =>
+        entry.status === 'completed' && entry.metadata.requestId === previewMetadata.requestId
+    );
     return {
       target: { type: 'preview' },
       metadata: previewMetadata,
       exportSettings: previewExportSettings,
+      downloadedPath: completed && getDownloadedPath(completed),
       locationDisplayPath: previewExportSettings.savePath,
       locationDisplayMode: 'effective',
       readOnly: false,

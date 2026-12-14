@@ -112,6 +112,10 @@
     "audioCodec": "Audio codec",
     "savePath": "Download location",
     "fileNamePlaceholder": "Enter a file name",
+    "fileName": "File name",
+    "resetFileName": "Reset file name",
+    "chooseLocation": "Choose location",
+    "openLocation": "Open download folder",
     "noSavePath": "Choose where this video will be saved",
     "auto": "Auto",
     "formatDescriptions": {

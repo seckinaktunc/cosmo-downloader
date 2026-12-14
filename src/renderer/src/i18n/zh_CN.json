@@ -112,6 +112,10 @@
     "audioCodec": "音频编码器",
     "savePath": "下载位置",
     "fileNamePlaceholder": "输入文件名",
+    "fileName": "文件名",
+    "resetFileName": "重置文件名",
+    "chooseLocation": "选择位置",
+    "openLocation": "打开下载文件夹",
     "noSavePath": "选择此视频的保存位置",
     "auto": "自动",
     "formatDescriptions": {

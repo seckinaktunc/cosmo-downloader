@@ -112,6 +112,10 @@
     "audioCodec": "Ses kodeği",
     "savePath": "İndirme konumu",
     "fileNamePlaceholder": "Bir dosya adı girin",
+    "fileName": "Dosya adı",
+    "resetFileName": "Dosya adını sıfırla",
+    "chooseLocation": "Konum seç",
+    "openLocation": "İndirme klasörünü aç",
     "noSavePath": "Bu videonun nereye kaydedileceğini seçin",
     "auto": "Auto",
     "formatDescriptions": {
