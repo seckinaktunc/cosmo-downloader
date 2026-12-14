@@ -165,6 +165,8 @@ export const useVideoStore = create<VideoState>((set, get) => ({
               logPath: responseLogPath
             })
           : null;
+      // A different link or saved search result can take over while history is written.
+      if (get().activeRequestId !== requestId) return;
       useDownloadStore.getState().resetForNewPreview();
       set({
         metadata: fetchResult.data,
@@ -192,6 +194,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
             error: fetchResult.error.message
           })
         : null;
+    if (get().activeRequestId !== requestId) return;
     set({
       metadata: null,
       stage: 'failed',
