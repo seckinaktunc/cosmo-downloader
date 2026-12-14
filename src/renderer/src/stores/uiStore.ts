@@ -1,47 +1,45 @@
-import { create } from 'zustand'
-import { DEFAULT_EXPORT_SETTINGS } from '../../../shared/defaults'
-import type { AppSettings, ExportSettings, VideoMetadata } from '../../../shared/types'
-import { buildOutputPath, getOutputDirectory } from '../lib/outputPath'
+import { create } from 'zustand';
+import { DEFAULT_EXPORT_SETTINGS } from '../../../shared/defaults';
+import type { AppSettings, ExportSettings, VideoMetadata } from '../../../shared/types';
+import { buildOutputPath, getOutputDirectory } from '../lib/outputPath';
 
-export type MediaPanel = 'metadata' | 'queue' | 'history'
-export type Panel = MediaPanel | null
-export type Content = 'exportSettings' | 'logs' | 'preferences' | null
+export type MediaPanel = 'metadata' | 'queue' | 'history';
+export type Panel = MediaPanel | null;
+export type Content = 'exportSettings' | 'logs' | 'preferences' | null;
 export type ActiveExportTarget =
-  | { type: 'preview' }
-  | { type: 'queue'; itemId: string }
-  | { type: 'history'; entryId: string }
+  { type: 'preview' } | { type: 'queue'; itemId: string } | { type: 'history'; entryId: string };
 
 type UiState = {
-  activePanel: Panel
-  previousMediaPanel: MediaPanel
-  activeContent: Content
-  activeExportTarget: ActiveExportTarget | null
-  previewExportSettings: ExportSettings
-  lastEditableExportSettings: ExportSettings
-  mediaOverviewWidthPercent: number
+  activePanel: Panel;
+  previousMediaPanel: MediaPanel;
+  activeContent: Content;
+  activeExportTarget: ActiveExportTarget | null;
+  previewExportSettings: ExportSettings;
+  lastEditableExportSettings: ExportSettings;
+  mediaOverviewWidthPercent: number;
 
-  setActivePanel: (panel: Panel) => void
-  openMediaPanel: (panel: MediaPanel) => void
-  closeMediaPanel: () => void
-  toggleMediaPanel: (panel: MediaPanel) => void
-  setActiveContent: (panel: Content) => void
-  setActiveExportTarget: (target: ActiveExportTarget | null) => void
-  initializePreviewExportSettings: (metadata: VideoMetadata, settings: AppSettings) => void
-  clearPreviewExportTarget: () => void
-  updatePreviewExportSettings: (update: Partial<ExportSettings>) => ExportSettings
-  setLastEditableExportSettings: (settings: ExportSettings) => void
-  setMediaOverviewWidthPercent: (width: number) => void
-}
+  setActivePanel: (panel: Panel) => void;
+  openMediaPanel: (panel: MediaPanel) => void;
+  closeMediaPanel: () => void;
+  toggleMediaPanel: (panel: MediaPanel) => void;
+  setActiveContent: (panel: Content) => void;
+  setActiveExportTarget: (target: ActiveExportTarget | null) => void;
+  initializePreviewExportSettings: (metadata: VideoMetadata, settings: AppSettings) => void;
+  clearPreviewExportTarget: () => void;
+  updatePreviewExportSettings: (update: Partial<ExportSettings>) => ExportSettings;
+  setLastEditableExportSettings: (settings: ExportSettings) => void;
+  setMediaOverviewWidthPercent: (width: number) => void;
+};
 
-export const MEDIA_OVERVIEW_MIN_WIDTH = 30
-export const MEDIA_OVERVIEW_MAX_WIDTH = 50
+export const MEDIA_OVERVIEW_MIN_WIDTH = 30;
+export const MEDIA_OVERVIEW_MAX_WIDTH = 50;
 
 function clampMediaOverviewWidth(width: number): number {
-  return Math.min(MEDIA_OVERVIEW_MAX_WIDTH, Math.max(MEDIA_OVERVIEW_MIN_WIDTH, width))
+  return Math.min(MEDIA_OVERVIEW_MAX_WIDTH, Math.max(MEDIA_OVERVIEW_MIN_WIDTH, width));
 }
 
 function normalizePanel(panel: Panel): MediaPanel {
-  return panel ?? 'metadata'
+  return panel ?? 'metadata';
 }
 
 function createPreviewExportSettings(
@@ -52,14 +50,14 @@ function createPreviewExportSettings(
   const saveDirectory =
     getOutputDirectory(baseSettings.savePath) ??
     settings.lastDownloadDirectory ??
-    settings.defaultDownloadLocation
+    settings.defaultDownloadLocation;
 
   return {
     ...baseSettings,
     trimStartSeconds: 0,
     trimEndSeconds: metadata.duration != null ? Math.floor(metadata.duration) : undefined,
     savePath: buildOutputPath(saveDirectory, metadata.title, baseSettings.outputFormat)
-  }
+  };
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -113,20 +111,20 @@ export const useUiStore = create<UiState>((set) => ({
       previewExportSettings: state.lastEditableExportSettings
     })),
   updatePreviewExportSettings: (update) => {
-    let nextSettings = DEFAULT_EXPORT_SETTINGS
+    let nextSettings = DEFAULT_EXPORT_SETTINGS;
     set((state) => {
       nextSettings = {
         ...state.previewExportSettings,
         ...update
-      }
+      };
       return {
         previewExportSettings: nextSettings,
         lastEditableExportSettings: nextSettings
-      }
-    })
-    return nextSettings
+      };
+    });
+    return nextSettings;
   },
   setLastEditableExportSettings: (settings) => set({ lastEditableExportSettings: settings }),
   setMediaOverviewWidthPercent: (width) =>
     set({ mediaOverviewWidthPercent: clampMediaOverviewWidth(width) })
-}))
+}));

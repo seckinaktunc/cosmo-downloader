@@ -95,15 +95,15 @@ export function BottomBar(): React.JSX.Element {
         )
       : undefined;
   const buttonText = getBottomButtonState({
-        activeItem: activeQueueItem,
-        queueItems,
-        downloadStage,
-        progress,
-        videoStage,
-        canDownloadHistorySelection,
-        canDownloadPreview: canDownload,
-        currentPreviewCompleted,
-        hasPendingQueueItems,
+    activeItem: activeQueueItem,
+    queueItems,
+    downloadStage,
+    progress,
+    videoStage,
+    canDownloadHistorySelection,
+    canDownloadPreview: canDownload,
+    currentPreviewCompleted,
+    hasPendingQueueItems,
     queueStartCount,
     labels: {
       startDownload: t('bottom.startDownload'),
