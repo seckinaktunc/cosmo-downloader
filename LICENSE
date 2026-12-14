@@ -7,8 +7,9 @@ modifying, or redistributing the software.
 
 1. Definitions
 
-    "Software" means the source code, compiled binaries, documentation, and
-    all other materials contained in this repository.
+    "Software" means the Cosmo Downloader source code, compiled binaries,
+    documentation, and other original materials contained in this repository,
+    excluding third-party components and their accompanying notices.
 
     "You" means any individual or legal entity exercising rights under this
     License.
@@ -70,10 +71,23 @@ modifying, or redistributing the software.
 5. Third-Party Components
 
     The Software bundles or depends on third-party components (including,
-    without limitation, yt-dlp and FFmpeg) that are licensed under their own
-    terms. Those components remain subject to their respective licenses,
-    which You must also comply with. Nothing in this License grants You any
-    rights over those components beyond what their licenses already grant.
+    without limitation, yt-dlp, Deno, FFmpeg, ffprobe, and Electron) that are
+    licensed under their own terms. Those components remain subject to their
+    respective licenses, which You must also comply with. Nothing in this
+    License grants You any rights over those components beyond what their
+    licenses already grant.
+
+    The Personal Use, Commercial Use, redistribution, and termination terms
+    of this License apply only to Cosmo Downloader's original materials.
+    They do not restrict rights granted by third-party licenses, including
+    rights to use, copy, modify, or redistribute those components for any
+    purpose permitted by their respective licenses. Third-party licenses
+    govern their components in the event of a conflict with this License.
+
+    See THIRD_PARTY_NOTICES.md and resources/licenses/ for component versions,
+    license texts, and source locations. Packaged releases include these
+    materials in the application's resources/licenses/ directory, with
+    provider notices under resources/bin/<platform-arch>/licenses/.
 
 6. Trademarks
 

@@ -1,6 +1,6 @@
 # Terms of Service
 
-*Last updated: 2026-04-22*
+_Last updated: 2026-11-23_
 
 These Terms govern your use of **Cosmo Downloader** (the "Software"). By downloading, installing, or using the Software, you agree to be bound by these Terms. If you do not agree, do not use the Software.
 
@@ -31,6 +31,8 @@ You may not use the Software to:
 The Software lets you interact with third-party platforms (e.g., YouTube, TikTok, etc.) that are operated by independent parties. Your use of those platforms is governed by **their** terms of service and privacy policies. Cosmo Downloader is not a party to, nor responsible for, those relationships.
 
 The Software bundles third-party open-source components, including [yt-dlp](https://github.com/yt-dlp/yt-dlp), [Deno](https://deno.com/), and [FFmpeg](https://ffmpeg.org/) / `ffprobe`, each governed by its own license.
+
+The personal-use and commercial-use restrictions in these Terms apply to Cosmo Downloader's original materials. They do not limit rights granted by third-party licenses, including the GPL licenses covering the bundled yt-dlp and FFmpeg executables. Third-party licenses govern their components if these Terms conflict with them. See [Third-party notices](../THIRD_PARTY_NOTICES.md) for versions, license texts, and source locations.
 
 ## 4. No warranty
 

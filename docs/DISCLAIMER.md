@@ -41,6 +41,8 @@ Trademarks and product names referenced in the app or its documentation are the 
 
 Cosmo Downloader ships with third-party components (including yt-dlp, Deno, FFmpeg, `ffprobe`, Electron, and others). Those components are governed by their own licenses, which you must also respect. Nothing in this project grants you rights over those components beyond what their own licenses already grant.
 
+The bundled yt-dlp executables contain GPLv3+ code; FFmpeg and `ffprobe` use GPL-enabled builds. Cosmo Downloader's custom non-commercial terms apply to its original materials and do not restrict the rights granted by those third-party licenses. See [Third-party notices](../THIRD_PARTY_NOTICES.md) for versions, license texts, source locations, and redistribution requirements.
+
 ## Reporting
 
 If you believe Cosmo Downloader is being used or promoted in a way that violates the above, please open an [issue](https://github.com/seckinaktunc/cosmo-downloader/issues).

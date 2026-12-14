@@ -24,7 +24,8 @@
     "preflight:win-symlink": "node scripts/preflight-windows-symlink.mjs",
     "start": "electron-vite preview",
     "dev": "electron-vite dev",
-    "build": "npm run typecheck && electron-vite build",
+    "licenses:generate": "node scripts/generate-third-party-notices.mjs",
+    "build": "npm run licenses:generate && npm run typecheck && electron-vite build",
     "postinstall": "electron-builder install-app-deps && node scripts/patch-electron-builder-nsis.mjs",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && node scripts/patch-electron-builder-nsis.mjs && electron-builder --win",
@@ -85,5 +86,6 @@
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vitest": "^4.1.12"
-  }
+  },
+  "license": "SEE LICENSE IN LICENSE"
 }
