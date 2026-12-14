@@ -6,11 +6,13 @@ import {
   existsSync,
   openSync,
   mkdirSync,
+  readFileSync,
   readSync,
   readdirSync,
   renameSync,
   rmSync,
-  statSync
+  statSync,
+  writeFileSync
 } from 'node:fs';
 import { chmod, mkdtemp } from 'node:fs/promises';
 import { get } from 'node:https';
@@ -179,6 +181,36 @@ const platforms = {
 
 function isExistingBinary(filePath) {
   return existsSync(filePath) && statSync(filePath).isFile() && statSync(filePath).size > 0;
+}
+
+export function isCachedBinary(filePath, url, cachedDownloads, force = false) {
+  return !force && cachedDownloads[basename(filePath)] === url && isExistingBinary(filePath);
+}
+
+function readDownloadCache(cachePath) {
+  try {
+    const cache = JSON.parse(readFileSync(cachePath, 'utf8'));
+    return cache && typeof cache === 'object' && !Array.isArray(cache) ? cache : {};
+  } catch {
+    return {};
+  }
+}
+
+export function copyArchiveNotices(directory, destination, relativePath = '') {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const source = join(directory, entry.name);
+    const entryRelativePath = join(relativePath, entry.name);
+    if (entry.isDirectory()) {
+      copyArchiveNotices(source, destination, entryRelativePath);
+    } else if (
+      entry.isFile() &&
+      /^(licen[cs]e|copying|notice|authors|copyright|readme)([._-]|$)/i.test(entry.name)
+    ) {
+      const target = join(destination, entryRelativePath);
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(source, target);
+    }
+  }
 }
 
 function wait(milliseconds) {
@@ -425,7 +457,7 @@ function pathForSystemTar(absolutePath) {
   return absolutePath;
 }
 
-async function extractArchive(archivePath, binaryName, destination, sourcePath) {
+async function extractArchive(archivePath, binaryName, destination, sourcePath, noticesDir) {
   const tempDir = await mkdtemp(join(tmpdir(), 'cosmo-bin-'));
   const invocation = getArchiveExtractionInvocation(archivePath, tempDir);
   const result =
@@ -441,20 +473,24 @@ async function extractArchive(archivePath, binaryName, destination, sourcePath) 
     );
   }
 
-  const binaryPath = findBinary(tempDir, binaryName, sourcePath);
-  if (!binaryPath) {
-    throw new Error(`Could not find ${binaryName} inside ${basename(archivePath)}.`);
-  }
+  try {
+    const binaryPath = findBinary(tempDir, binaryName, sourcePath);
+    if (!binaryPath) {
+      throw new Error(`Could not find ${binaryName} inside ${basename(archivePath)}.`);
+    }
 
-  moveFile(binaryPath, destination);
-  rmSync(tempDir, { recursive: true, force: true });
+    copyArchiveNotices(tempDir, noticesDir);
+    moveFile(binaryPath, destination);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 function archivePathForAsset(targetDir, asset) {
   return join(targetDir, asset.archiveName ?? basename(asset.url));
 }
 
-async function downloadPlatform(platformKey) {
+async function downloadPlatform(platformKey, force) {
   const manifest = platforms[platformKey];
   if (!manifest) {
     throw new Error(`No binary manifest exists for ${platformKey}.`);
@@ -463,39 +499,61 @@ async function downloadPlatform(platformKey) {
   const targetDir = join(resourcesDir, platformKey);
   mkdirSync(targetDir, { recursive: true });
   const downloadedArchives = new Map();
+  const cachePath = join(targetDir, '.downloads.json');
+  const cachedDownloads = readDownloadCache(cachePath);
+  const updateCache = (output, url) => {
+    if (url) cachedDownloads[output] = url;
+    else delete cachedDownloads[output];
+    const temporaryPath = `${cachePath}.tmp`;
+    writeFileSync(temporaryPath, `${JSON.stringify(cachedDownloads, null, 2)}\n`);
+    renameSync(temporaryPath, cachePath);
+  };
 
   const ytdlpPath = join(targetDir, manifest.ytDlp.output);
-  if (isExistingBinary(ytdlpPath)) {
+  if (isCachedBinary(ytdlpPath, manifest.ytDlp.url, cachedDownloads, force)) {
     console.log(`Using existing yt-dlp ${YTDLP_VERSION} for ${platformKey}`);
   } else {
     console.log(`Downloading yt-dlp ${YTDLP_VERSION} for ${platformKey}`);
-    await download(manifest.ytDlp.url, ytdlpPath);
+    updateCache(manifest.ytDlp.output, null);
+    const temporaryPath = `${ytdlpPath}.download`;
+    await download(manifest.ytDlp.url, temporaryPath);
+    moveFile(temporaryPath, ytdlpPath);
+    updateCache(manifest.ytDlp.output, manifest.ytDlp.url);
   }
   await chmod(ytdlpPath, 0o755);
 
   const denoPath = join(targetDir, manifest.deno.output);
-  if (isExistingBinary(denoPath)) {
+  if (isCachedBinary(denoPath, manifest.deno.url, cachedDownloads, force)) {
     console.log(`Using existing Deno ${DENO_VERSION} for ${platformKey}`);
   } else {
     console.log(`Downloading Deno ${DENO_VERSION} for ${platformKey}`);
+    updateCache(manifest.deno.output, null);
     const archivePath = archivePathForAsset(targetDir, manifest.deno);
     if (!downloadedArchives.has(manifest.deno.url)) {
       await download(manifest.deno.url, archivePath, validateArchive);
       downloadedArchives.set(manifest.deno.url, archivePath);
     }
-    await extractArchive(archivePath, manifest.deno.binary, denoPath, manifest.deno.sourcePath);
+    await extractArchive(
+      archivePath,
+      manifest.deno.binary,
+      denoPath,
+      manifest.deno.sourcePath,
+      join(targetDir, 'licenses', 'deno')
+    );
+    updateCache(manifest.deno.output, manifest.deno.url);
   }
   await chmod(denoPath, 0o755);
 
   for (const asset of manifest.ffmpeg) {
     const destination = join(targetDir, asset.binary);
-    if (isExistingBinary(destination)) {
+    if (isCachedBinary(destination, asset.url, cachedDownloads, force)) {
       console.log(`Using existing ${asset.binary} for ${platformKey}`);
       await chmod(destination, 0o755);
       continue;
     }
 
     console.log(`Downloading ${asset.binary} for ${platformKey}`);
+    updateCache(asset.binary, null);
     if (asset.direct) {
       await download(asset.url, destination);
     } else {
@@ -504,8 +562,15 @@ async function downloadPlatform(platformKey) {
         await download(asset.url, archivePath, validateArchive);
         downloadedArchives.set(asset.url, archivePath);
       }
-      await extractArchive(archivePath, asset.binary, destination, asset.sourcePath);
+      await extractArchive(
+        archivePath,
+        asset.binary,
+        destination,
+        asset.sourcePath,
+        join(targetDir, 'licenses', 'ffmpeg')
+      );
     }
+    updateCache(asset.binary, asset.url);
     await chmod(destination, 0o755);
   }
 
@@ -518,7 +583,7 @@ export async function downloadRequestedPlatforms(args = process.argv.slice(2)) {
   const requestedPlatforms = resolveRequestedPlatforms(args);
 
   for (const platformKey of requestedPlatforms) {
-    await downloadPlatform(platformKey);
+    await downloadPlatform(platformKey, args.includes('--force'));
   }
 }
 

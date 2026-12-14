@@ -1,9 +1,88 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
+  copyArchiveNotices,
   getArchiveExtractionInvocation,
   isArchiveSignatureValid,
+  isCachedBinary,
   resolveRequestedPlatforms
 } from '../../scripts/download-binaries.mjs';
+
+const temporaryDirectories: string[] = [];
+
+function temporaryDirectory(): string {
+  const directory = mkdtempSync(join(tmpdir(), 'cosmo-binary-test-'));
+  temporaryDirectories.push(directory);
+  return directory;
+}
+
+afterEach(() => {
+  for (const directory of temporaryDirectories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+describe('isCachedBinary', () => {
+  it('refreshes existing binaries when their download URL changes or metadata is missing', () => {
+    const binary = join(temporaryDirectory(), 'yt-dlp.exe');
+    writeFileSync(binary, 'old binary');
+
+    expect(isCachedBinary(binary, 'https://example.com/new', {})).toBe(false);
+    expect(
+      isCachedBinary(binary, 'https://example.com/new', {
+        'yt-dlp.exe': 'https://example.com/old'
+      })
+    ).toBe(false);
+  });
+
+  it('reuses a recorded binary and supports forcing a refresh of a rolling URL', () => {
+    const binary = join(temporaryDirectory(), 'ffmpeg');
+    const url = 'https://example.com/latest/ffmpeg';
+    writeFileSync(binary, 'binary');
+
+    expect(isCachedBinary(binary, url, { ffmpeg: url })).toBe(true);
+    expect(isCachedBinary(binary, url, { ffmpeg: url }, true)).toBe(false);
+  });
+
+  it('refreshes missing or empty files even when the URL is recorded', () => {
+    const binary = join(temporaryDirectory(), 'deno');
+    const url = 'https://example.com/deno.zip';
+
+    expect(isCachedBinary(binary, url, { deno: url })).toBe(false);
+    writeFileSync(binary, '');
+    expect(isCachedBinary(binary, url, { deno: url })).toBe(false);
+  });
+});
+
+describe('copyArchiveNotices', () => {
+  it('retains nested provider notices without copying binaries or unrelated documentation', () => {
+    const directory = temporaryDirectory();
+    const archive = join(directory, 'archive');
+    const destination = join(directory, 'notices');
+    mkdirSync(join(archive, 'build', 'doc'), { recursive: true });
+    writeFileSync(join(archive, 'build', 'LICENSE.txt'), 'provider license');
+    writeFileSync(join(archive, 'build', 'doc', 'COPYING.GPLv3'), 'GPL license');
+    writeFileSync(join(archive, 'build', 'README.txt'), 'build configuration');
+    writeFileSync(join(archive, 'build', 'ffmpeg'), 'binary');
+    writeFileSync(join(archive, 'build', 'doc', 'manual.html'), 'manual');
+
+    copyArchiveNotices(archive, destination);
+
+    expect(readFileSync(join(destination, 'build', 'LICENSE.txt'), 'utf8')).toBe(
+      'provider license'
+    );
+    expect(readFileSync(join(destination, 'build', 'doc', 'COPYING.GPLv3'), 'utf8')).toBe(
+      'GPL license'
+    );
+    expect(readFileSync(join(destination, 'build', 'README.txt'), 'utf8')).toBe(
+      'build configuration'
+    );
+    expect(existsSync(join(destination, 'build', 'ffmpeg'))).toBe(false);
+    expect(existsSync(join(destination, 'build', 'doc', 'manual.html'))).toBe(false);
+  });
+});
 
 describe('isArchiveSignatureValid', () => {
   it('recognizes XZ and ZIP archive signatures', () => {
