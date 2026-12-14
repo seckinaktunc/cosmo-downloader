@@ -98,11 +98,14 @@ function DropdownMenuCheckboxItem({
       {...props}
     >
       <span
-        className="pointer-events-none absolute end-2 flex items-center justify-center"
+        className={cn(
+          'pointer-events-none absolute end-2 flex size-4 items-center justify-center rounded-[4px] border',
+          checked && 'bg-foreground text-background'
+        )}
         data-slot="dropdown-menu-checkbox-item-indicator"
       >
         <DropdownMenuPrimitive.ItemIndicator>
-          <Icon name="check" />
+          <Icon name="check" className="size-3" strokeWidth={3} />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}

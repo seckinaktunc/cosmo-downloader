@@ -11,6 +11,26 @@
     "action": "Ara",
     "contextMenu": "URL işlemleri"
   },
+  "mediaSearch": {
+    "placeholder": "Arayın veya bir video bağlantısı yapıştırın",
+    "source": "Arama platformu ({{provider}})",
+    "include": "Dahil et",
+    "results": "Arama sonuçları",
+    "recent": "Son aramalar",
+    "clearAll": "Tümünü temizle",
+    "remove": "{{query}} aramasını kaldır",
+    "queued": "Kuyrukta",
+    "downloaded": "İndirildi",
+    "loading": "Aranıyor…",
+    "pressEnter": "{{provider}} üzerinde aramak için Enter'a basın",
+    "more": "Daha fazla göster",
+    "retry": "Yeniden dene",
+    "empty": "{{provider}} üzerinde sonuç bulunamadı",
+    "failed": "{{provider}} üzerinde arama yapılamadı",
+    "localFailed": "Kayıtlı öğelerde arama yapılamadı",
+    "saveFailed": "Arama tercihleri kaydedilemedi",
+    "tooLong": "Arama için en fazla {{count}} karakter kullanın."
+  },
   "actions": {
     "download": "Videoyu İndir",
     "cancel": "İptal",

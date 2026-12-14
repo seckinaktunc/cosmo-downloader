@@ -11,6 +11,26 @@
     "action": "Search",
     "contextMenu": "URL actions"
   },
+  "mediaSearch": {
+    "placeholder": "Search or paste a video link",
+    "source": "Search platform ({{provider}})",
+    "include": "Include",
+    "results": "Search results",
+    "recent": "Recent searches",
+    "clearAll": "Clear all",
+    "remove": "Remove {{query}}",
+    "queued": "Queued",
+    "downloaded": "Downloaded",
+    "loading": "Searching…",
+    "pressEnter": "Press Enter to search {{provider}}",
+    "more": "Show more",
+    "retry": "Retry",
+    "empty": "No results on {{provider}}",
+    "failed": "Couldn’t search {{provider}}",
+    "localFailed": "Couldn’t search saved items",
+    "saveFailed": "Couldn’t save search preferences",
+    "tooLong": "Use up to {{count}} characters for a search."
+  },
   "actions": {
     "download": "Download Video",
     "cancel": "Cancel",

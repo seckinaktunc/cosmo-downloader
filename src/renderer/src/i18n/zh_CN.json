@@ -11,6 +11,26 @@
     "action": "搜索",
     "contextMenu": "URL 操作"
   },
+  "mediaSearch": {
+    "placeholder": "搜索或粘贴视频链接",
+    "source": "搜索平台 ({{provider}})",
+    "include": "包括",
+    "results": "搜索结果",
+    "recent": "最近搜索",
+    "clearAll": "全部清除",
+    "remove": "移除 {{query}}",
+    "queued": "已加入队列",
+    "downloaded": "已下载",
+    "loading": "搜索中…",
+    "pressEnter": "按 Enter 在 {{provider}} 上搜索",
+    "more": "显示更多",
+    "retry": "重试",
+    "empty": "在 {{provider}} 上未找到结果",
+    "failed": "无法搜索 {{provider}}",
+    "localFailed": "无法搜索已保存的项目",
+    "saveFailed": "无法保存搜索偏好设置",
+    "tooLong": "搜索内容不能超过 {{count}} 个字符。"
+  },
   "actions": {
     "download": "下载视频",
     "cancel": "取消",
