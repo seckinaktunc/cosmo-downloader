@@ -28,6 +28,7 @@ export default function AppHeader(): React.JSX.Element {
   const updateSettings = useSettingsStore((state) => state.update);
   const environment = useSettingsStore((state) => state.environment);
   const [clipboardUrl, setClipboardUrl] = useState<string | null>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
   const latestSettingsRef = useRef(settings);
   const metadataAutoFetchKey = getMetadataAutoFetchKey(url, settings);
   const metadata = useVideoStore((state) => state.metadata);
@@ -36,6 +37,7 @@ export default function AppHeader(): React.JSX.Element {
   const activeItem = queueItems.find((item) => item.id === activeQueueItemId);
   const summaryMetadata = activeItem?.metadata ?? displayMetadata ?? metadata;
   const isMac = environment?.platform === 'darwin';
+  const isWindows = environment?.platform === 'win32';
   const compactMode = settings?.compactMode ?? false;
 
   const refreshClipboardUrl = useCallback(async (): Promise<string | null> => {
@@ -52,6 +54,11 @@ export default function AppHeader(): React.JSX.Element {
   useEffect(() => {
     latestSettingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    if (!isWindows) return;
+    return window.cosmo.window.onTitleBarMouseDown(() => urlInputRef.current?.blur());
+  }, [isWindows]);
 
   useEffect(() => {
     if (!metadataAutoFetchKey) return;
@@ -139,6 +146,8 @@ export default function AppHeader(): React.JSX.Element {
     <header
       className={cn(
         'grid h-[64px] items-center p-2',
+        // Without native caption events, let the first click reach the focused input's document.
+        !isWindows && 'group/titlebar has-[input:focus]:no-drag',
         compactMode
           ? isMac
             ? 'no-drag grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-2'
@@ -200,6 +209,7 @@ export default function AppHeader(): React.JSX.Element {
           )}
         >
           <UrlInput
+            ref={urlInputRef}
             id="inline-end-input"
             type="url"
             placeholder={t('search.placeholder')}
@@ -227,7 +237,7 @@ export default function AppHeader(): React.JSX.Element {
           title="Drag window"
           aria-hidden="true"
           className={cn(
-            'drag row-start-1 flex h-full items-center justify-center text-muted-foreground/50',
+            'drag row-start-1 flex h-full items-center justify-center text-muted-foreground/50 group-has-[input:focus]/titlebar:no-drag',
             isMac ? 'col-start-1' : 'col-start-3'
           )}
         >

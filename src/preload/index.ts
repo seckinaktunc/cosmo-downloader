@@ -145,6 +145,7 @@ export type CosmoApi = {
     minimize: () => Promise<IpcResult<null>>;
     toggleMaximize: () => Promise<IpcResult<null>>;
     close: () => Promise<IpcResult<null>>;
+    onTitleBarMouseDown: (listener: () => void) => Unsubscribe;
     setAlwaysOnTop: (enabled: boolean) => Promise<IpcResult<null>>;
     setCompactMode: (request: CompactModeRequest) => Promise<IpcResult<null>>;
     setMinimumHeight: (height: number) => Promise<IpcResult<null>>;
@@ -270,6 +271,8 @@ const api: CosmoApi = {
     minimize: () => windowAction('minimize'),
     toggleMaximize: () => windowAction('toggleMaximize'),
     close: () => windowAction('close'),
+    onTitleBarMouseDown: (listener) =>
+      subscribe<void>(IPC_CHANNELS.window.titleBarMouseDown, listener),
     setAlwaysOnTop: (enabled) => invoke<null>(IPC_CHANNELS.window.setAlwaysOnTop, enabled),
     setCompactMode: (request) => invoke<null>(IPC_CHANNELS.window.setCompactMode, request),
     setMinimumHeight: (height) => invoke<null>(IPC_CHANNELS.window.setMinimumHeight, height)

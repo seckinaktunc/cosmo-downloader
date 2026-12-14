@@ -8,6 +8,7 @@ import {
 import { join, resolve } from 'path';
 import { release } from 'node:os';
 import { electronApp, optimizer, is } from '@electron-toolkit/utils';
+import { IPC_CHANNELS } from '../shared/ipc';
 import { APP_ICON, APP_ID, APP_NAME } from './appIdentity';
 import { registerIpcHandlers } from './ipc/registerIpc';
 import {
@@ -122,6 +123,17 @@ function createWindow(): BrowserWindow {
       sandbox: true
     }
   });
+
+  if (isV2Development && process.platform === 'win32') {
+    // Draggable regions receive native caption presses instead of DOM pointer events.
+    const WM_NCLBUTTONDOWN = 0x00a1;
+    const HTCAPTION = 2;
+    window.hookWindowMessage(WM_NCLBUTTONDOWN, (hitTest) => {
+      if (hitTest.readUInt32LE() === HTCAPTION) {
+        window.webContents.send(IPC_CHANNELS.window.titleBarMouseDown);
+      }
+    });
+  }
 
   if (isSmokeTest) {
     attachSmokeTestHandlers(app, window);

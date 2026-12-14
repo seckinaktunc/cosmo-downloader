@@ -86,6 +86,7 @@ export const IPC_CHANNELS = {
   },
   window: {
     action: 'window:action',
+    titleBarMouseDown: 'window:title-bar-mouse-down',
     setAlwaysOnTop: 'window:set-always-on-top',
     setCompactMode: 'window:set-compact-mode',
     setMinimumHeight: 'window:set-minimum-height'
