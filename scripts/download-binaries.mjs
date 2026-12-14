@@ -23,16 +23,20 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const resourcesDir = join(root, 'resources', 'bin');
 
-const YTDLP_VERSION = '2026.07.04';
-const DENO_VERSION = '2.9.2';
+const YTDLP_VERSION = '2026.10.26';
+const DENO_VERSION = '2.9.8';
+const FFMPEG_VERSION = '9.1';
+// The Linux provider currently publishes release builds through the 9.0 branch.
+const LINUX_FFMPEG_BRANCH = '9.0';
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const DOWNLOAD_ATTEMPTS = 3;
 const MAX_REDIRECTS = 10;
 
 const ytdlpBase = `https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}`;
 const denoBase = `https://github.com/denoland/deno/releases/download/v${DENO_VERSION}`;
-const gyanReleaseEssentials = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip';
-const johnVanSickleBase = 'https://johnvansickle.com/ffmpeg/releases';
+const gyanArchiveName = `ffmpeg-${FFMPEG_VERSION}-essentials_build.zip`;
+const gyanReleaseEssentials = `https://github.com/GyanD/codexffmpeg/releases/download/${FFMPEG_VERSION}/${gyanArchiveName}`;
+const linuxFfmpegBase = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest';
 const evermeetBase = 'https://evermeet.cx/ffmpeg';
 const osxExpertsBase = 'https://www.osxexperts.net';
 
@@ -48,13 +52,13 @@ const platforms = {
     ffmpeg: [
       {
         url: gyanReleaseEssentials,
-        archiveName: 'ffmpeg-release-essentials.zip',
+        archiveName: gyanArchiveName,
         binary: 'ffmpeg.exe',
         sourcePath: 'bin/ffmpeg.exe'
       },
       {
         url: gyanReleaseEssentials,
-        archiveName: 'ffmpeg-release-essentials.zip',
+        archiveName: gyanArchiveName,
         binary: 'ffprobe.exe',
         sourcePath: 'bin/ffprobe.exe'
       }
@@ -71,13 +75,13 @@ const platforms = {
     ffmpeg: [
       {
         url: gyanReleaseEssentials,
-        archiveName: 'ffmpeg-release-essentials.zip',
+        archiveName: gyanArchiveName,
         binary: 'ffmpeg.exe',
         sourcePath: 'bin/ffmpeg.exe'
       },
       {
         url: gyanReleaseEssentials,
-        archiveName: 'ffmpeg-release-essentials.zip',
+        archiveName: gyanArchiveName,
         binary: 'ffprobe.exe',
         sourcePath: 'bin/ffprobe.exe'
       }
@@ -93,14 +97,16 @@ const platforms = {
     },
     ffmpeg: [
       {
-        url: `${johnVanSickleBase}/ffmpeg-release-amd64-static.tar.xz`,
-        archiveName: 'ffmpeg-release-amd64-static.tar.xz',
-        binary: 'ffmpeg'
+        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-latest-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        archiveName: `ffmpeg-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        binary: 'ffmpeg',
+        sourcePath: 'bin/ffmpeg'
       },
       {
-        url: `${johnVanSickleBase}/ffmpeg-release-amd64-static.tar.xz`,
-        archiveName: 'ffmpeg-release-amd64-static.tar.xz',
-        binary: 'ffprobe'
+        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-latest-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        archiveName: `ffmpeg-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        binary: 'ffprobe',
+        sourcePath: 'bin/ffprobe'
       }
     ]
   },
@@ -114,14 +120,16 @@ const platforms = {
     },
     ffmpeg: [
       {
-        url: `${johnVanSickleBase}/ffmpeg-release-arm64-static.tar.xz`,
-        archiveName: 'ffmpeg-release-arm64-static.tar.xz',
-        binary: 'ffmpeg'
+        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-latest-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        archiveName: `ffmpeg-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        binary: 'ffmpeg',
+        sourcePath: 'bin/ffmpeg'
       },
       {
-        url: `${johnVanSickleBase}/ffmpeg-release-arm64-static.tar.xz`,
-        archiveName: 'ffmpeg-release-arm64-static.tar.xz',
-        binary: 'ffprobe'
+        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-latest-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        archiveName: `ffmpeg-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        binary: 'ffprobe',
+        sourcePath: 'bin/ffprobe'
       }
     ]
   },
@@ -135,13 +143,13 @@ const platforms = {
     },
     ffmpeg: [
       {
-        url: `${evermeetBase}/getrelease/zip`,
-        archiveName: 'ffmpeg-macos-x64-release.zip',
+        url: `${evermeetBase}/ffmpeg-${FFMPEG_VERSION}.zip`,
+        archiveName: `ffmpeg-${FFMPEG_VERSION}-macos-x64.zip`,
         binary: 'ffmpeg'
       },
       {
-        url: `${evermeetBase}/getrelease/ffprobe/zip`,
-        archiveName: 'ffprobe-macos-x64-release.zip',
+        url: `${evermeetBase}/ffprobe-${FFMPEG_VERSION}.zip`,
+        archiveName: `ffprobe-${FFMPEG_VERSION}-macos-x64.zip`,
         binary: 'ffprobe'
       }
     ]
@@ -156,16 +164,14 @@ const platforms = {
     },
     ffmpeg: [
       {
-        url: `${osxExpertsBase}/ffmpeg81arm.zip`,
-        archiveName: 'ffmpeg81arm.zip',
-        binary: 'ffmpeg',
-        archive: true
+        url: `${osxExpertsBase}/ffmpeg91arm.zip`,
+        archiveName: 'ffmpeg91arm.zip',
+        binary: 'ffmpeg'
       },
       {
-        url: `${osxExpertsBase}/ffprobe81arm.zip`,
-        archiveName: 'ffprobe81arm.zip',
-        binary: 'ffprobe',
-        archive: true
+        url: `${osxExpertsBase}/ffprobe91arm.zip`,
+        archiveName: 'ffprobe91arm.zip',
+        binary: 'ffprobe'
       }
     ]
   }
