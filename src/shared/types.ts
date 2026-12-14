@@ -340,11 +340,13 @@ export type HistoryBulkRequest = {
 export type HistoryListRequest = {
   offset: number;
   limit: number;
+  includeEntryId?: string;
 };
 
 export type HistoryListResult = {
   entries: DownloadHistoryEntry[];
   totalCount: number;
+  selectedEntry?: DownloadHistoryEntry;
 };
 
 export type HistoryChangedEvent = {

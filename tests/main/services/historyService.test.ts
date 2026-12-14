@@ -158,6 +158,14 @@ describe('HistoryService', () => {
       totalCount: 3
     });
     expect(service.list({ offset: 2, limit: 1 }).entries[0]?.id).toBe(one.id);
+    expect(service.list({ offset: 1, limit: 1, includeEntryId: one.id })).toEqual({
+      entries: [two],
+      totalCount: 3,
+      selectedEntry: one
+    });
+    expect(
+      service.list({ offset: 1, limit: 1, includeEntryId: two.id }).selectedEntry
+    ).toBeUndefined();
   });
 
   it('removes many selected entries in one update', () => {

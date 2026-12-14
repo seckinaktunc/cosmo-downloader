@@ -80,12 +80,14 @@ function installHistoryMock(initialEntries: DownloadHistoryEntry[]): {
   let entries = [...initialEntries];
   let onChanged: ((event: HistoryChangedEvent) => void) | null = null;
 
-  const getMock = vi.fn(async (request: HistoryListRequest) =>
-    ok<HistoryListResult>({
-      entries: entries.slice(request.offset, request.offset + request.limit),
-      totalCount: entries.length
-    })
-  );
+  const getMock = vi.fn(async ({ offset, limit, includeEntryId }: HistoryListRequest) => {
+    const page = entries.slice(offset, offset + limit);
+    return ok<HistoryListResult>({
+      entries: page,
+      totalCount: entries.length,
+      selectedEntry: entries.find((entry) => entry.id === includeEntryId && !page.includes(entry))
+    });
+  });
 
   const removeMock = vi.fn(async ({ entryId }: { entryId: string }) => {
     entries = entries.filter((entry) => entry.id !== entryId);
@@ -192,6 +194,28 @@ describe('useHistoryStore paging', () => {
     expect(useHistoryStore.getState().entries).toHaveLength(10);
     expect(useHistoryStore.getState().totalCount).toBe(25);
     expect(useHistoryStore.getState().loadedCount).toBe(10);
+  });
+
+  it('keeps an older search selection available across updates without skipping or duplicating rows', async () => {
+    const history = installHistoryMock(createEntries(25));
+    const store = useHistoryStore.getState();
+    await store.load();
+    store.subscribe();
+    expect(await store.ensureEntry('item-23')).toBe(true);
+    expect(useHistoryStore.getState().loadedCount).toBe(10);
+    expect(useHistoryStore.getState().entries).toHaveLength(11);
+    const target = { type: 'history' as const, entryId: 'item-23' };
+    useUiStore.getState().setActiveExportTarget(target);
+    history.emitChanged();
+    await flushAsyncWork();
+    expect(useUiStore.getState().activeExportTarget).toEqual(target);
+    expect(useHistoryStore.getState().entries.at(-1)?.id).toBe(target.entryId);
+    store.markOpened();
+    await store.loadMore();
+    expect(useHistoryStore.getState().loadedCount).toBe(20);
+    await store.loadMore();
+    expect(useHistoryStore.getState().entries).toEqual(createEntries(25));
+    expect(await store.ensureEntry('deleted')).toBe(false);
   });
 
   it('loads 10 more entries when requested after the panel has opened', async () => {

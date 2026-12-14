@@ -15,6 +15,7 @@ let historyRequestToken = 0;
 
 type LoadVisibleRangeOptions = {
   targetCount: number;
+  includeEntryId?: string;
   showInitialLoading?: boolean;
   showLoadMore?: boolean;
 };
@@ -30,6 +31,7 @@ type HistoryState = {
   error?: string;
   load: () => Promise<void>;
   loadMore: () => Promise<void>;
+  ensureEntry: (entryId: string) => Promise<boolean>;
   markOpened: () => void;
   subscribe: () => void;
   remove: (entryId: string) => Promise<void>;
@@ -57,13 +59,15 @@ function syncActiveExportTarget(entries: DownloadHistoryEntry[]): void {
 }
 
 function applyPage(set: (state: Partial<HistoryState>) => void, page: HistoryListResult): void {
+  // Keep a search selection outside the visible page without advancing pagination.
+  const entries = page.selectedEntry ? [...page.entries, page.selectedEntry] : page.entries;
   set({
-    entries: page.entries,
+    entries,
     totalCount: page.totalCount,
     loadedCount: page.entries.length,
     error: undefined
   });
-  syncActiveExportTarget(page.entries);
+  syncActiveExportTarget(entries);
 }
 
 function optimisticallyApplyExportSettings(
@@ -114,7 +118,14 @@ async function loadVisibleRange(
   }
 
   try {
-    const result = await window.cosmo.history.get({ offset: 0, limit: targetCount });
+    const target = useUiStore.getState().activeExportTarget;
+    const includeEntryId =
+      options.includeEntryId ?? (target?.type === 'history' ? target.entryId : undefined);
+    const result = await window.cosmo.history.get({
+      offset: 0,
+      limit: targetCount,
+      ...(includeEntryId && { includeEntryId })
+    });
     if (requestToken !== historyRequestToken) {
       return null;
     }
@@ -175,6 +186,13 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
       targetCount: Math.min(state.totalCount, state.loadedCount + HISTORY_PAGE_SIZE),
       showLoadMore: true
     });
+  },
+
+  ensureEntry: async (entryId) => {
+    if (!get().entries.some((entry) => entry.id === entryId)) {
+      await loadVisibleRange(set, { targetCount: get().loadedCount, includeEntryId: entryId });
+    }
+    return get().entries.some((entry) => entry.id === entryId);
   },
 
   markOpened: () => {

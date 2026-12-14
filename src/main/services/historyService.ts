@@ -130,9 +130,15 @@ export class HistoryService {
     const offset = Math.max(0, Math.trunc(request.offset));
     const limit = Math.max(0, Math.trunc(request.limit));
     const entries = this.get();
+    const page = entries.slice(offset, offset + limit);
+    const selectedEntry =
+      request.includeEntryId && !page.some((item) => item.id === request.includeEntryId)
+        ? this.find(request.includeEntryId)
+        : undefined;
 
     return {
-      entries: entries.slice(offset, offset + limit),
+      entries: page,
+      ...(selectedEntry && { selectedEntry }),
       totalCount: entries.length
     };
   }
