@@ -141,10 +141,13 @@ Issues and PRs welcome. For non-trivial changes, please open an issue first to d
 
 Released under a **[Custom Non-Commercial License](LICENSE)**. Personal use and modification are permitted; commercial use requires prior written permission.
 
+These terms cover Cosmo Downloader's original materials. Bundled third-party components retain their own licenses, including the GPL licenses for the yt-dlp and FFmpeg executables. See [Third-party notices](THIRD_PARTY_NOTICES.md) for the current bundled versions, license texts, and source information.
+
 ## More
 
 - [Changelog](docs/CHANGELOG.md)
 - [Build from Source](docs/BUILD_FROM_SOURCE.md)
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [FAQ](docs/FAQ.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Disclaimer](docs/DISCLAIMER.md)

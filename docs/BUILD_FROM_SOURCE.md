@@ -14,11 +14,26 @@ This guide covers local development and packaging for Windows, Linux, and macOS.
 ```bash
 git clone https://github.com/seckinaktunc/cosmo-downloader.git
 cd cosmo-downloader
-npm install
+npm ci
 npm run download:binaries:current
 ```
 
 `download:binaries:current` fetches `yt-dlp`, `Deno`, `ffmpeg`, and `ffprobe` for your current platform into `resources/bin/<platform-arch>/`. Run it at least once before `dev` or any build. Use `npm run download:binaries` to fetch binaries for all supported platforms when you need a CI-style workspace.
+
+### Bundled tool versions
+
+The downloader currently uses yt-dlp **2026.10.26**, Deno **2.9.8**, and FFmpeg / ffprobe **9.1** on Windows and macOS. Linux uses the maintained **9.0 release branch** from FFmpeg-Builds, replacing the old John Van Sickle 7.0.2 builds. Linux binaries require **glibc 2.28+ and kernel 4.18+**. Release packaging currently targets Windows x64, Linux x64, and macOS x64 / ARM64; the downloader also has Windows ARM64 and Linux ARM64 manifests. Windows ARM64 uses x64 yt-dlp / FFmpeg under emulation and native Deno.
+
+Downloads are cached by source URL in `resources/bin/<platform-arch>/.downloads.json`. Changing a pinned version or provider refreshes the affected binaries automatically. Existing files without cache metadata are downloaded again once. Use `--force` to refresh a rolling upstream build, repair a cached binary, or restore provider notices:
+
+```bash
+npm run download:binaries:current -- --force
+node scripts/download-binaries.mjs --platform linux-x64 --force
+```
+
+Windows and macOS FFmpeg URLs are versioned. The Linux provider's `latest` URLs track builds of the 9.0 release branch, so retain the actual downloaded version/configuration when preparing a release. The [third-party notices](../THIRD_PARTY_NOTICES.md) list providers, license texts, and corresponding-source requirements. Binary archive notices are preserved beside the tools, and shared license texts are included in packaged apps.
+
+The npm dependencies use the latest versions within the existing declared compatibility ranges as of 2026-11-23. Major-version migrations (including Electron, Vite, TypeScript, and ESLint) are separate work. Use `npm ci` to reproduce the checked-in lockfile.
 
 ## Run in dev
 
@@ -27,6 +42,37 @@ npm run dev
 ```
 
 Starts the app with hot reload for the renderer.
+
+### V2 interface development
+
+```bash
+npm run dev:v2
+```
+
+Opens a separate development app with a blank V2 interface and hot reload. Build
+the new UI under `src/renderer/src/components/v2/`, starting with `App.tsx`. Its
+entry point is `src/renderer/src/v2/main.tsx`, its stylesheet is
+`src/renderer/src/v2/globals.css`, and its HTML entry is `src/renderer/v2.html`.
+
+V2 uses the existing main process, preload API (`window.cosmo`), and Zustand stores
+under `src/renderer/src/stores/`. The `useAppServices` hook initializes settings,
+history, queue, updates, and event subscriptions. The blank scaffold is ready for
+you to add controls that call those existing actions.
+
+You can run `npm run dev` and `npm run dev:v2` side by side. V2 uses `out-v2/` for
+build output and a separate `cosmo-downloader-v2-dev` profile under Electron's
+application-data directory. Its settings, queue, history, logs, and caches are
+separate from the current app. Downloaded media still uses the configured output
+folder.
+
+For an additional temporary profile, forward Electron arguments with a second
+`--`: `npm run dev:v2 -- -- --user-data-dir=/absolute/path/to/profile`.
+
+V2 components and styles are excluded from the current UI's TypeScript project
+and Tailwind source scan. Check V2 separately with `npm run typecheck:v2`.
+`npm run build` and packaged releases continue to use the current interface.
+Keep redesign work in the V2 directories; edits to shared services, stores, and
+components affect both interfaces when they use them.
 
 ## Local builds
 
@@ -106,11 +152,12 @@ Older shipped Mac builds that still expect `latest-mac.yml` will need a one-time
 
 ## Other scripts
 
-| Script                   | What it does                                                 |
-| ------------------------ | ------------------------------------------------------------ |
-| `npm run lint`           | ESLint over the project                                      |
-| `npm run format`         | Prettier write                                               |
-| `npm run release:public` | Prepare, tag, and trigger the public GitHub release workflow |
-| `npm run typecheck`      | Node + web TS projects                                       |
-| `npm run test`           | Vitest (one-shot)                                            |
-| `npm run build:unpack`   | Unpacked build for local inspection (no installer)           |
+| Script                      | What it does                                                 |
+| --------------------------- | ------------------------------------------------------------ |
+| `npm run lint`              | ESLint over the project                                      |
+| `npm run licenses:generate` | Refresh notices for bundled npm code and assets              |
+| `npm run format`            | Prettier write                                               |
+| `npm run release:public`    | Prepare, tag, and trigger the public GitHub release workflow |
+| `npm run typecheck`         | Node + web TS projects                                       |
+| `npm run test`              | Vitest (one-shot)                                            |
+| `npm run build:unpack`      | Unpacked build for local inspection (no installer)           |

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Added `npm run dev:v2` with a blank interface under `components/v2`, hot reload, a separate development profile and build output, and access to the existing stores and backend APIs.
+- Added `npm run typecheck:v2`; V2 UI files are excluded from the current interface's typecheck and Tailwind source scan.
+
+### Changed
+
+- Updated yt-dlp to 2026.10.26 and Deno to 2.9.8.
+- Updated FFmpeg and ffprobe to 9.1 on Windows and macOS; switched Linux to maintained GPL builds of the 9.0 release branch (glibc 2.28+ / kernel 4.18+).
+- Updated npm dependencies within their existing compatibility ranges and refreshed the lockfile.
+- Added third-party notices, bundled license texts, npm license generation, and packaged license resources; clarified that the custom non-commercial license covers original Cosmo materials.
+
+### Fixed
+
+- Refresh cached tools when their pinned download URLs change, and support `--force` for rolling builds or repairs.
+- Preserve provider license and README files when extracting binary archives.
+
 ## v1.1.0
 
 ### Added
