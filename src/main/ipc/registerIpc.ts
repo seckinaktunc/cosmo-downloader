@@ -66,7 +66,7 @@ export type RegisteredServices = {
   updateService: UpdateService;
 };
 
-export function registerIpcHandlers(): RegisteredServices {
+export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): RegisteredServices {
   const compactWindows = new WeakMap<BrowserWindow, CompactWindowController>();
   const settingsService = new SettingsService();
   const cacheBudgetCoordinator = new CacheBudgetCoordinator(
@@ -426,19 +426,20 @@ export function registerIpcHandlers(): RegisteredServices {
 
     if (compactWindows.get(window)?.enabled) return ok(null);
 
-    const normalizedHeight = Math.max(1, Math.round(height));
+    const [currentWidth, currentHeight] = window.getSize();
+    // V2 measures the client area. Electron's minimum applies to the outer window.
+    const frameHeight = fitWindowToMinimumHeight ? currentHeight - window.getContentSize()[1] : 0;
+    const normalizedHeight = Math.max(1, Math.round(height) + frameHeight);
     const [currentMinWidth, currentMinHeight] = window.getMinimumSize();
-    if (currentMinHeight === normalizedHeight) {
-      return ok(null);
+    if (currentMinHeight !== normalizedHeight) {
+      window.setMinimumSize(currentMinWidth, normalizedHeight);
     }
 
-    window.setMinimumSize(currentMinWidth, normalizedHeight);
-
-    if (!window.isMaximized() && !window.isFullScreen()) {
-      const [currentWidth, currentHeight] = window.getSize();
-      if (currentHeight < normalizedHeight) {
-        window.setSize(currentWidth, normalizedHeight);
-      }
+    const shouldResize = fitWindowToMinimumHeight
+      ? currentHeight !== normalizedHeight
+      : currentHeight < normalizedHeight;
+    if (shouldResize && !window.isMaximized() && !window.isFullScreen()) {
+      window.setSize(currentWidth, normalizedHeight);
     }
 
     return ok(null);

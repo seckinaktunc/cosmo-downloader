@@ -235,7 +235,7 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window);
   });
 
-  const services = registerIpcHandlers();
+  const services = registerIpcHandlers({ fitWindowToMinimumHeight: isV2Development });
 
   if (isSplashPreviewEnabled()) {
     splashWindow = createSplashWindow();
