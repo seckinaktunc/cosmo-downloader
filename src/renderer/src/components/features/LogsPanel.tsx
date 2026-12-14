@@ -207,7 +207,7 @@ export function LogsPanel(): React.JSX.Element {
       <div className="relative min-h-0">
         <div
           ref={scrollRef}
-          className="h-full overflow-y-auto min-w-0 selection:bg-white"
+          className="h-full overflow-y-auto min-w-0 selection:bg-white scroll-fade-y"
           onScroll={handleScroll}
         >
           {!selectedLogPath ? (
