@@ -25,7 +25,7 @@ function getResourcesRoot(): string {
     return process.resourcesPath;
   }
 
-  return join(app.getAppPath(), 'resources');
+  return process.env.COSMO_DEV_RESOURCES ?? join(app.getAppPath(), 'resources');
 }
 
 function executableName(baseName: string): string {

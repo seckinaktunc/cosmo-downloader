@@ -1,5 +1,12 @@
-import { app, shell, BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
-import { join } from 'path';
+import {
+  app,
+  shell,
+  BrowserWindow,
+  nativeTheme,
+  type BrowserWindowConstructorOptions
+} from 'electron';
+import { join, resolve } from 'path';
+import { release } from 'node:os';
 import { electronApp, optimizer, is } from '@electron-toolkit/utils';
 import { APP_ICON, APP_ID, APP_NAME } from './appIdentity';
 import { registerIpcHandlers } from './ipc/registerIpc';
@@ -17,8 +24,20 @@ import type { SettingsService } from './services/settingsService';
 import type { UpdateService } from './services/updateService';
 
 const isSmokeTest = process.env.COSMO_SMOKE_TEST === '1';
+const isV2Development = is.dev && process.env.COSMO_UI === 'v2';
 
 app.setName(APP_NAME);
+
+if (isV2Development) {
+  // Configure before settings, sessions, and the single-instance lock are read.
+  const requestedProfile = app.commandLine.getSwitchValue('user-data-dir');
+  const profilePath = requestedProfile
+    ? resolve(requestedProfile)
+    : join(app.getPath('appData'), 'cosmo-downloader-v2-dev');
+  app.setPath('userData', profilePath);
+  app.setPath('sessionData', profilePath);
+  nativeTheme.themeSource = 'dark';
+}
 
 if (!readStartupHardwareAcceleration()) {
   app.disableHardwareAcceleration();
@@ -64,17 +83,37 @@ function getWindowChromeOptions(): Pick<
   };
 }
 
+function getWindowBackdropOptions(): Pick<
+  BrowserWindowConstructorOptions,
+  'backgroundColor' | 'backgroundMaterial' | 'vibrancy' | 'visualEffectState'
+> {
+  if (!isV2Development) {
+    return {};
+  }
+
+  if (process.platform === 'win32' && Number(release().split('.')[2]) >= 22621) {
+    return { backgroundMaterial: 'acrylic' };
+  }
+
+  if (process.platform === 'darwin') {
+    return { vibrancy: 'under-window', visualEffectState: 'active' };
+  }
+
+  return { backgroundColor: '#101218' };
+}
+
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
     width: 1180,
     height: 825,
     minWidth: 1180,
     minHeight: 825,
-    title: APP_NAME,
+    title: isV2Development ? `${APP_NAME} V2 Dev` : APP_NAME,
     show: false,
     alwaysOnTop: readStartupAlwaysOnTop(),
     autoHideMenuBar: true,
     ...getWindowChromeOptions(),
+    ...getWindowBackdropOptions(),
     ...(process.platform !== 'darwin' ? { icon: APP_ICON } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -98,7 +137,8 @@ function createWindow(): BrowserWindow {
   });
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    window.loadURL(process.env['ELECTRON_RENDERER_URL']);
+    const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
+    window.loadURL(isV2Development ? `${rendererUrl}/v2.html` : rendererUrl);
   } else {
     window.loadFile(join(__dirname, '../renderer/index.html'));
   }

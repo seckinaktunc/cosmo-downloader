@@ -24,6 +24,8 @@
     "preflight:win-symlink": "node scripts/preflight-windows-symlink.mjs",
     "start": "electron-vite preview",
     "dev": "electron-vite dev",
+    "dev:v2": "node scripts/dev-v2.mjs",
+    "typecheck:v2": "tsc --noEmit -p tsconfig.web.v2.json",
     "licenses:generate": "node scripts/generate-third-party-notices.mjs",
     "build": "npm run licenses:generate && npm run typecheck && electron-vite build",
     "postinstall": "electron-builder install-app-deps && node scripts/patch-electron-builder-nsis.mjs",
