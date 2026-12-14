@@ -1,4 +1,5 @@
 import { Button } from '@renderer/components/v2/ui/Button';
+import { Badge } from '@renderer/components/v2/ui/Badge';
 import { ButtonGroup } from '@renderer/components/v2/ui/ButtonGroup';
 import DownloadButton from '@renderer/components/v2/ui/DownloadButton';
 import { Icon } from '@renderer/components/v2/ui/Icon';
@@ -8,6 +9,8 @@ import { Separator } from '@renderer/components/v2/ui/Separator';
 import Thumbnail from '@renderer/components/v2/ui/Thumbnail';
 import { useDisplayMetadata } from '@renderer/hooks/useDisplayMetadata';
 import { useDownloadStore } from '@renderer/stores/downloadStore';
+import { useHistoryStore } from '@renderer/stores/historyStore';
+import { useUiStore } from '@renderer/stores/uiStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { useVideoStore } from '@renderer/stores/videoStore';
 import React from 'react';
@@ -39,11 +42,22 @@ function DownloadProgress(): React.JSX.Element {
 }
 
 export default function BottomBar(): React.JSX.Element {
+  const { t } = useTranslation();
+  const target = useUiStore((state) => state.activeExportTarget);
+  const historyStatus = useHistoryStore((state) =>
+    target?.type === 'history'
+      ? state.entries.find((entry) => entry.id === target.entryId)?.status
+      : undefined
+  );
   const metadata = useVideoStore((state) => state.metadata);
   const displayMetadata = useDisplayMetadata();
   const queueItems = useQueueStore((state) => state.items);
   const activeQueueItemId = useQueueStore((state) => state.activeItemId);
   const activeItem = queueItems.find((item) => item.id === activeQueueItemId);
+  const status =
+    target?.type === 'queue'
+      ? queueItems.find((item) => item.id === target.itemId)?.status
+      : historyStatus;
   const summaryMetadata = activeItem?.metadata ?? displayMetadata ?? metadata;
   const platform = summaryMetadata?.platform?.trim();
   const normalizedPlatform = platform?.toLowerCase();
@@ -64,10 +78,10 @@ export default function BottomBar(): React.JSX.Element {
             className="cursor-pointer"
           />
         </ButtonGroup>
-        <div className="grid grid-rows-[1fr_auto] h-full w-full gap-2">
-          <div className="flex items-center justify-between">
-            <div className="flex flex-col items-start justify-center">
-              <span className="flex items-center gap-2 font-semibold mt-2">
+        <div className="grid grid-rows-[1fr_auto] h-full min-w-0 flex-1 gap-2">
+          <div className="flex min-w-0 items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-col items-start justify-center">
+              <span className="flex max-w-full items-center gap-2 font-semibold mt-2">
                 {platform && (
                   <>
                     <span role="img" aria-label={platform} title={platform} className="shrink-0">
@@ -80,9 +94,14 @@ export default function BottomBar(): React.JSX.Element {
                     <Separator orientation="vertical" />
                   </>
                 )}
-                {summaryMetadata?.title}
+                <span className="truncate">{summaryMetadata?.title}</span>
+                {status && target && !activeItem && (
+                  <Badge variant="outline" label={t(`${target.type}.status.${status}`)} />
+                )}
               </span>
-              <span className="text-foreground/50 text-sm">{summaryMetadata?.uploader}</span>
+              <span className="max-w-full truncate text-foreground/50 text-sm">
+                {summaryMetadata?.uploader}
+              </span>
             </div>
             <DownloadButton />
           </div>

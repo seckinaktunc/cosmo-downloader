@@ -35,6 +35,7 @@ export default function Thumbnail({
   duration,
   className
 }: ThumbnailProps): React.JSX.Element {
+  const [failedSrc, setFailedSrc] = React.useState<string>();
   return (
     <div
       className={cn(
@@ -42,12 +43,17 @@ export default function Thumbnail({
         className
       )}
     >
-      {src ? (
-        <img src={src} alt={title} className="h-full object-contain" />
+      {src && src !== failedSrc ? (
+        <img
+          src={src}
+          alt={title ?? ''}
+          onError={() => setFailedSrc(src)}
+          className="h-full object-contain"
+        />
       ) : (
         <Icon name="photo" className="size-8 opacity-15" strokeWidth={1} />
       )}
-      {duration && (
+      {!!duration && (
         <span className="absolute bottom-1 right-1 text-sm px-1.5 py-0.5 rounded-sm bg-black/75 font-semibold">
           {formatDuration(duration)}
         </span>
