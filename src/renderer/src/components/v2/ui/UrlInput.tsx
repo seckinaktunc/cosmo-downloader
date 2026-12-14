@@ -7,6 +7,7 @@ type UrlInputProps = Omit<
   'value' | 'defaultValue'
 > & {
   value: string;
+  highlightUrl?: boolean;
 };
 
 function getDisplayParts(value: string): { prefix: string; hostname: string; suffix: string } {
@@ -32,13 +33,14 @@ function getDisplayParts(value: string): { prefix: string; hostname: string; suf
 
 function UrlInput({
   value,
+  highlightUrl = true,
   className,
   onFocus,
   onBlur,
   ...props
 }: UrlInputProps): React.JSX.Element {
   const [focused, setFocused] = useState(false);
-  const showDisplay = !focused && value.length > 0;
+  const showDisplay = highlightUrl && !focused && value.length > 0;
   const display = getDisplayParts(value);
 
   return (
@@ -64,7 +66,10 @@ function UrlInput({
         <div
           data-slot="url-input-display"
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 flex items-center px-4 pr-1.5 text-foreground/50"
+          className={cn(
+            'pointer-events-none absolute inset-0 flex items-center px-4 pr-1.5 text-foreground/50',
+            className
+          )}
         >
           <span className="truncate">
             {display.prefix}

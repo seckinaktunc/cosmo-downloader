@@ -11,6 +11,11 @@ const logos = {
   cosmo: AppIcon,
   instagram: { ...logoDefaults, ...logoCollection.icons['instagram-icon'] },
   youtube: { ...logoDefaults, ...logoCollection.icons['youtube-icon'] },
+  youtubeMusic: {
+    width: 24,
+    height: 24,
+    body: '<circle cx="12" cy="12" r="12" fill="#f03"/><circle cx="12" cy="12" r="7.5" fill="none" stroke="#fff"/><path fill="#fff" d="M10 8.5v7l6-3.5z"/>'
+  },
   tiktok: { ...logoDefaults, ...logoCollection.icons['tiktok-icon'] },
   x: { ...logoDefaults, ...logoCollection.icons['twitter'] },
   vimeo: { ...logoDefaults, ...logoCollection.icons['vimeo-icon'] },
