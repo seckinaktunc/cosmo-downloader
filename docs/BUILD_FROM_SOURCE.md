@@ -49,15 +49,25 @@ Starts the app with hot reload for the renderer.
 npm run dev:v2
 ```
 
-Opens a separate development app with a blank V2 interface and hot reload. Build
+Opens a separate development app with the V2 interface and hot reload. Build
 the new UI under `src/renderer/src/components/v2/`, starting with `App.tsx`. Its
 entry point is `src/renderer/src/v2/main.tsx`, its stylesheet is
 `src/renderer/src/v2/globals.css`, and its HTML entry is `src/renderer/v2.html`.
 
 V2 uses the existing main process, preload API (`window.cosmo`), and Zustand stores
 under `src/renderer/src/stores/`. The `useAppServices` hook initializes settings,
-history, queue, updates, and event subscriptions. The blank scaffold is ready for
-you to add controls that call those existing actions.
+history, queue, search, updates, and event subscriptions.
+
+In the full V2 window, pick YouTube, YouTube Music, or SoundCloud from the logo
+in the URL bar. You can also type `@yt `, `@music `, or `@sc ` before a query.
+Search runs after a 600 ms pause once you enter three characters. Press Enter
+to search immediately, including shorter queries. Use the arrow keys and Enter
+to select a result, or Escape to close the list. Selecting an online result opens
+its preview. Queue and History results open the saved item and its export settings.
+The **Include** checkboxes control those two groups independently.
+
+Links from any supported site work regardless of the search platform. Compact
+mode accepts links only. Expand the window to return to your search.
 
 You can run `npm run dev` and `npm run dev:v2` side by side. V2 uses `out-v2/` for
 build output and a separate `cosmo-downloader-v2-dev` profile under Electron's

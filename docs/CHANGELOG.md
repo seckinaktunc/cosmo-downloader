@@ -4,7 +4,8 @@
 
 ### Added
 
-- Added `npm run dev:v2` with a blank interface under `components/v2`, hot reload, a separate development profile and build output, and access to the existing stores and backend APIs.
+- Added `npm run dev:v2` with a separate interface under `components/v2`, hot reload, a separate development profile and build output, and access to the existing stores and backend APIs.
+- Added V2 URL bar search for YouTube, YouTube Music, and SoundCloud, with optional Queue and History results, keyboard shortcuts, and recent searches.
 - Added `npm run typecheck:v2`; V2 UI files are excluded from the current interface's typecheck and Tailwind source scan.
 
 ### Changed
