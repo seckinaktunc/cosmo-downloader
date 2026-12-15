@@ -4,6 +4,7 @@ import { Progress } from '@renderer/components/v2/ui/Progress';
 import { Thumbnail } from '@renderer/components/v2/ui/Thumbnail';
 import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
+import { useMediaOverview } from '@renderer/v2/mediaTabs';
 import { useSummaryMedia } from '@renderer/v2/useSummaryMedia';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +32,7 @@ function DownloadProgress(): React.JSX.Element {
 
 export default function BottomBar(): React.JSX.Element {
   const { t } = useTranslation();
+  const { open, setOpen } = useMediaOverview();
   const media = useSummaryMedia();
   const { metadata: summaryMetadata } = media;
   const showStatus = media.source === 'history' || (media.source === 'queue' && !media.active);
@@ -38,7 +40,17 @@ export default function BottomBar(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-2 p-2">
       <div className="flex items-center gap-2 h-20">
-        <Thumbnail src={summaryMetadata?.thumbnail} duration={summaryMetadata?.duration} />
+        <button
+          type="button"
+          id="media-overview-toggle"
+          aria-label={t('metadata.overview')}
+          aria-expanded={open}
+          aria-controls="media-overview"
+          className="shrink-0 cursor-pointer rounded-lg outline-none transition-shadow hover:ring-2 hover:ring-foreground/20 focus-visible:ring-3 focus-visible:ring-ring/50"
+          onClick={() => setOpen(!open)}
+        >
+          <Thumbnail src={summaryMetadata?.thumbnail} duration={summaryMetadata?.duration} />
+        </button>
         <div className="grid grid-rows-[1fr_auto] h-full min-w-0 flex-1 gap-2">
           <div className="flex min-w-0 items-center justify-between gap-3">
             <div className="flex min-w-0 flex-col items-start justify-center ps-1">

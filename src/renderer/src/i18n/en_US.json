@@ -239,6 +239,7 @@
     }
   },
   "metadata": {
+    "overview": "Media overview",
     "fetching": "Fetching...",
     "emptyTitle": "Paste a video link",
     "emptySubtitle": "Or select one from history or queue",

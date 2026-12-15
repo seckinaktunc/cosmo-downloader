@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@renderer/lib/utils';
 import { getMetadataAutoFetchKey } from '@renderer/lib/metadataAutoFetch';
@@ -12,6 +12,7 @@ import { useVideoStore } from '@renderer/stores/videoStore';
 import { classifyInput, getSearchShortcut, pastedLink } from '@renderer/v2/lib/searchInput';
 import { useSearchStore } from '@renderer/v2/searchStore';
 import { openMediaItem } from '@renderer/v2/mediaTabs';
+import { commitLink, useClipboardUrl } from '@renderer/v2/useMediaLink';
 import type { LocalSearchItem, SearchItem } from '../../../../../shared/search';
 import { Button } from '../ui/Button';
 import { InputGroup, InputGroupAddon } from '../ui/InputGroup';
@@ -32,7 +33,6 @@ export function SearchBar({
   const listId = useId();
   const [active, highlight] = useState<string>();
   const [composition, setComposition] = useState<string>();
-  const [clipboardUrl, setClipboardUrl] = useState<string | null>(null);
   const search = useSearchStore();
   const settings = useSettingsStore((state) => state.settings);
   const url = useVideoStore((state) => state.url);
@@ -44,6 +44,7 @@ export function SearchBar({
   const value = compact ? link : (search.draft ?? link);
   const kind = classifyInput(value);
   const empty = kind === 'empty';
+  const { clipboardUrl, refreshClipboard } = useClipboardUrl(empty);
   const isLink = kind === 'url';
   const autoFetchKey =
     !saved && classifyInput(url) === 'url' ? getMetadataAutoFetchKey(url, settings) : null;
@@ -75,30 +76,6 @@ export function SearchBar({
   useEffect(() => {
     if (compact) useSearchStore.getState().dismiss();
   }, [compact]);
-
-  const refreshClipboard = useCallback(async (): Promise<void> => {
-    if (empty) setClipboardUrl(await readValidClipboardUrl());
-  }, [empty]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(refreshClipboard, 0);
-    window.addEventListener('focus', refreshClipboard);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('focus', refreshClipboard);
-    };
-  }, [refreshClipboard]);
-
-  function commitLink(next: string): void {
-    search.edit(null);
-    const ui = useUiStore.getState();
-    if (ui.activeExportTarget?.type !== 'preview') ui.setActiveExportTarget(null);
-    const video = useVideoStore.getState();
-    if (!next) video.clear();
-    else if (video.url !== next) video.setUrl(next);
-    else if (!video.activeRequestId && !video.metadata && settings)
-      void video.fetchMetadata(settings);
-  }
 
   function change(next: string): void {
     highlight(undefined);
@@ -160,6 +137,7 @@ export function SearchBar({
   function keyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
     if (compact || event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') {
+      if (visible) event.preventDefault();
       search.dismiss();
       highlight(undefined);
       return;

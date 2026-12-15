@@ -1,6 +1,12 @@
+import { create } from 'zustand';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { useUiStore } from '@renderer/stores/uiStore';
 import type { MediaTab } from '../../../shared/types';
+
+// The overlay is independent of the persisted History/Queue tab.
+export const useMediaOverview = create<{ open: boolean; setOpen: (open: boolean) => void }>(
+  (set) => ({ open: false, setOpen: (open) => set({ open }) })
+);
 
 export function useMediaTab(): MediaTab | undefined {
   // Avoid mounting History while the saved Queue tab is still loading.

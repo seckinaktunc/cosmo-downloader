@@ -239,6 +239,7 @@
     }
   },
   "metadata": {
+    "overview": "媒体概览",
     "fetching": "正在获取元数据",
     "emptyTitle": "粘贴视频链接",
     "emptySubtitle": "或从历史记录或队列中选择一个",
