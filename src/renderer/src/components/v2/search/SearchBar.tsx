@@ -11,6 +11,7 @@ import { useUiStore } from '@renderer/stores/uiStore';
 import { useVideoStore } from '@renderer/stores/videoStore';
 import { classifyInput, getSearchShortcut, pastedLink } from '@renderer/v2/lib/searchInput';
 import { useSearchStore } from '@renderer/v2/searchStore';
+import { openMediaItem } from '@renderer/v2/mediaTabs';
 import type { LocalSearchItem, SearchItem } from '../../../../../shared/search';
 import { Button } from '../ui/Button';
 import { InputGroup, InputGroupAddon } from '../ui/InputGroup';
@@ -147,11 +148,7 @@ export function SearchBar({
       search.remember();
       search.edit(null);
       useVideoStore.getState().clear();
-      ui.setActiveExportTarget(
-        item.source === 'queue'
-          ? { type: 'queue', itemId: item.id }
-          : { type: 'history', entryId: item.id }
-      );
+      openMediaItem(item.source, item.id);
     } else {
       search.remember();
       commitLink(item.url);

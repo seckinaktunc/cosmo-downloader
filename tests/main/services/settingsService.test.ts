@@ -65,6 +65,14 @@ describe('mergeSettings', () => {
     expect(mergeSettings(defaults, { compactMode: true }).compactMode).toBe(true);
   });
 
+  it('opens History for new profiles and ignores unknown media tabs', () => {
+    const defaults = createDefaultSettings('/downloads');
+
+    expect(mergeSettings(defaults, {}).lastMediaTab).toBe('history');
+    expect(mergeSettings(defaults, { lastMediaTab: 'metadata' }).lastMediaTab).toBe('history');
+    expect(mergeSettings(defaults, { lastMediaTab: 'queue' }).lastMediaTab).toBe('queue');
+  });
+
   it('ignores legacy always-ask and removed section keys', () => {
     const defaults = createDefaultSettings('/downloads');
 
@@ -146,11 +154,13 @@ describe('SettingsService persistence', () => {
     const filePath = createTempSettingsPath();
     const service = new SettingsService(filePath);
 
+    await service.update({ lastMediaTab: 'queue' });
     await service.update({ alwaysOnTop: true, compactMode: true, interfaceLanguage: 'tr_TR' });
 
     const reloaded = new SettingsService(filePath);
     expect(reloaded.get()).toMatchObject({
       alwaysOnTop: true,
+      lastMediaTab: 'queue',
       compactMode: true,
       interfaceLanguage: 'tr_TR'
     });

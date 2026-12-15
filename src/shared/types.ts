@@ -53,6 +53,8 @@ export type PreferencesSection = 'general' | 'metadata';
 
 export type PreferencesSectionsExpanded = Record<PreferencesSection, boolean>;
 
+export type MediaTab = 'history' | 'queue';
+
 export type AppSettings = {
   hardwareAcceleration: boolean;
   automaticUpdates: boolean;
@@ -65,6 +67,7 @@ export type AppSettings = {
   cookiesBrowser: CookieBrowser;
   alwaysOnTop: boolean;
   compactMode: boolean;
+  lastMediaTab?: MediaTab;
   clipboardPrefetchEnabled: boolean;
   cacheLimitMb: number;
   historyLimitItems: number;
