@@ -18,7 +18,7 @@ import {
 } from '../../../../../shared/formatOptions';
 import { getDisabledCodecOptions } from '../../../../../shared/exportCompatibility';
 import type { ExportSettings as ExportSettingsValues } from '../../../../../shared/types';
-import { useActiveExportSettings } from '@renderer/hooks/useActiveExportSettings';
+import { useExportOptions } from '@renderer/v2/useExportOptions';
 import {
   getFrameRateOptions,
   getResolutionOptions,
@@ -99,10 +99,10 @@ function ExportChoices<T extends string>({
                   </Field>
                 </FieldLabel>
               </TooltipTrigger>
-              <TooltipContent className="text-center">
+              <TooltipContent className="flex-col gap-1 text-center">
                 <p>{option.tooltip}</p>
                 {option.disabledReason && (
-                  <p className="mt-1 font-medium">{option.disabledReason}</p>
+                  <p className="font-medium text-destructive">{option.disabledReason}</p>
                 )}
               </TooltipContent>
             </Tooltip>
@@ -116,8 +116,15 @@ function ExportChoices<T extends string>({
 export function ExportSettings(): React.JSX.Element {
   const { t } = useTranslation();
   const contentRef = useRef<HTMLElement>(null);
-  const { target, metadata, exportSettings, downloadedPath, readOnly, updateExportSettings } =
-    useActiveExportSettings();
+  const {
+    target,
+    metadata,
+    exportSettings,
+    downloadedPath,
+    readOnly,
+    updateExportSettings,
+    changeOptions: updateSettings
+  } = useExportOptions();
   const controlsDisabled = readOnly || metadata == null;
   const audioOnly = isAudioOnlyFormat(exportSettings.outputFormat);
   const resolutionOptions = getResolutionOptions(metadata);
@@ -153,11 +160,6 @@ export function ExportSettings(): React.JSX.Element {
     const keys = Object.keys(next) as Array<keyof ExportSettingsValues>;
     if (keys.some((key) => next[key] !== exportSettings[key])) void updateExportSettings(next);
   }, [controlsDisabled, exportSettings, metadata, updateExportSettings]);
-
-  const updateSettings = (update: Partial<ExportSettingsValues>): void => {
-    if (controlsDisabled) return;
-    void updateExportSettings(normalizeExportSettings({ ...exportSettings, ...update }, metadata));
-  };
 
   const formatOptions = OUTPUT_FORMATS.map((format) => ({
     value: format,
@@ -297,11 +299,9 @@ export function ExportSettings(): React.JSX.Element {
           />
         </div>
       </div>
-      <div className="p-3">
-        <LocationSelector
-          key={JSON.stringify([target, metadata?.requestId, readOnly, downloadedPath])}
-        />
-      </div>
+      <LocationSelector
+        key={JSON.stringify([target, metadata?.requestId, readOnly, downloadedPath])}
+      />
     </section>
   );
 }

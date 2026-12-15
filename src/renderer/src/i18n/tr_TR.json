@@ -115,6 +115,53 @@
   "layout": {
     "resizeMediaOverview": "Medya özetini yeniden boyutlandır"
   },
+  "exportPresets": {
+    "title": "Dışa aktarma ön ayarları",
+    "tooltip": "Ön ayarlar",
+    "video": "Video",
+    "audio": "Ses",
+    "custom": "Özel",
+    "new": "Yeni ön ayar olarak kaydet",
+    "name": "Ön ayar adı",
+    "save": "Kaydet",
+    "duplicate": "Bu adla bir ön ayar zaten var.",
+    "remove": "{{name}} ön ayarını kaldır",
+    "saveFailed": "Dışa aktarma tercihleri kaydedilemedi.",
+    "builtIn": {
+      "everyday-video": {
+        "label": "Günlük Video",
+        "description": "MP4 · En fazla 1080p"
+      },
+      "small-shareable": {
+        "label": "Paylaşıma Uygun",
+        "description": "MP4 · En fazla 720p / 30 fps"
+      },
+      "big-screen": {
+        "label": "Büyük Ekran",
+        "description": "MP4 · En fazla 4K"
+      },
+      "ready-to-edit": {
+        "label": "Düzenlemeye Hazır",
+        "description": "MOV · ProRes · Büyük dosyalar"
+      },
+      "everyday-listening": {
+        "label": "Günlük Dinleme",
+        "description": "MP3 · 256 kbps"
+      },
+      "high-quality-music": {
+        "label": "Yüksek Kaliteli Müzik",
+        "description": "MP3 · 320 kbps"
+      },
+      "voice-podcasts": {
+        "label": "Konuşma ve Podcast",
+        "description": "MP3 · 128 kbps"
+      },
+      "audio-editing": {
+        "label": "Düzenleme için Ses",
+        "description": "WAV · Sıkıştırmasız · Büyük dosyalar"
+      }
+    }
+  },
   "exportSettings": {
     "title": "Çıktı Ayarları",
     "resolution": "Çözünürlük",

@@ -10,131 +10,11 @@ import {
 } from '@renderer/components/v2/ui/Resizable';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@renderer/components/v2/ui/Tabs';
 import React from 'react';
-import type { ExportSettings as ExportSettingsValues } from '../../../../../shared/types';
-import { useActiveExportSettings } from '@renderer/hooks/useActiveExportSettings';
 import { useUiStore } from '@renderer/stores/uiStore';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from '@renderer/components/v2/ui/DropdownMenu';
-import { Button } from '@renderer/components/v2/ui/Button';
-import { normalizeExportSettings } from '../lib/exportSettings';
+import { ExportPresetMenu } from './ExportPresetMenu';
+import { TooltipProvider } from '../ui/Tooltip';
 
-type ExportPreset = {
-  id: string;
-  label: string;
-  description: string;
-  settings: Omit<ExportSettingsValues, 'trimStartSeconds' | 'trimEndSeconds' | 'savePath'>;
-};
-
-const presetDefaults = {
-  resolution: 'auto',
-  videoCodec: 'auto',
-  audioCodec: 'auto',
-  videoBitrate: 'auto',
-  audioBitrate: 'auto',
-  frameRate: 'auto'
-} as const;
-
-const videoPresets: ExportPreset[] = [
-  {
-    id: 'everyday-video',
-    label: 'Everyday Video',
-    description: 'MP4 · Up to 1080p',
-    settings: {
-      ...presetDefaults,
-      outputFormat: 'mp4',
-      resolution: 1080,
-      videoCodec: 'h264',
-      audioCodec: 'aac'
-    }
-  },
-  {
-    id: 'small-shareable',
-    label: 'Small & Shareable',
-    description: 'MP4 · Up to 720p / 30 fps',
-    settings: {
-      ...presetDefaults,
-      outputFormat: 'mp4',
-      resolution: 720,
-      videoCodec: 'h264',
-      audioCodec: 'aac',
-      videoBitrate: 4,
-      audioBitrate: 128,
-      frameRate: 30
-    }
-  },
-  {
-    id: 'big-screen',
-    label: 'Big Screen',
-    description: 'MP4 · Up to 4K',
-    settings: {
-      ...presetDefaults,
-      outputFormat: 'mp4',
-      resolution: 2160,
-      videoCodec: 'h264',
-      audioCodec: 'aac'
-    }
-  },
-  {
-    id: 'ready-to-edit',
-    label: 'Ready to Edit',
-    description: 'MOV · ProRes · Larger files',
-    settings: {
-      ...presetDefaults,
-      outputFormat: 'mov',
-      videoCodec: 'prores',
-      audioCodec: 'aac'
-    }
-  }
-];
-
-const audioPresets: ExportPreset[] = [
-  {
-    id: 'everyday-listening',
-    label: 'Everyday Listening',
-    description: 'MP3 · 256 kbps',
-    settings: {
-      ...presetDefaults,
-      outputFormat: 'mp3',
-      audioBitrate: 256
-    }
-  },
-  {
-    id: 'high-quality-music',
-    label: 'High Quality Music',
-    description: 'MP3 · 320 kbps',
-    settings: {
-      ...presetDefaults,
-      outputFormat: 'mp3',
-      audioBitrate: 320
-    }
-  },
-  {
-    id: 'voice-podcasts',
-    label: 'Voice & Podcasts',
-    description: 'MP3 · 128 kbps',
-    settings: {
-      ...presetDefaults,
-      outputFormat: 'mp3',
-      audioBitrate: 128
-    }
-  },
-  {
-    id: 'audio-editing',
-    label: 'Audio for Editing',
-    description: 'WAV · Uncompressed · Large files',
-    settings: {
-      ...presetDefaults,
-      outputFormat: 'wav'
-    }
-  }
-];
+const exportTooltipDelay = 250;
 
 const tabs: MainContentTabItem[] = [
   {
@@ -142,7 +22,11 @@ const tabs: MainContentTabItem[] = [
     title: 'Export Settings',
     icon: 'adjustments',
     keepMounted: true,
-    content: <ExportSettings />
+    content: (
+      <TooltipProvider delayDuration={exportTooltipDelay} skipDelayDuration={0}>
+        <ExportSettings />
+      </TooltipProvider>
+    )
   },
   {
     id: 'preferences',
@@ -161,16 +45,6 @@ type MainContentTabItem = Omit<ContentTabItem, 'id' | 'icon'> & {
 export default function MainContent(): React.JSX.Element {
   const activeTab = useUiStore((state) => state.activeContent) ?? 'exportSettings';
   const setActiveTab = useUiStore((state) => state.setActiveContent);
-  const { editable, metadata, exportSettings, updateExportSettings } = useActiveExportSettings();
-
-  const applyPreset = (preset: ExportPreset): void => {
-    if (!editable || !metadata) return;
-
-    setActiveTab('exportSettings');
-    void updateExportSettings(
-      normalizeExportSettings({ ...exportSettings, ...preset.settings }, metadata)
-    );
-  };
 
   return (
     <main className="px-2 h-full">
@@ -215,57 +89,9 @@ export default function MainContent(): React.JSX.Element {
                 return (
                   <div key={tab.id} className="relative h-full min-w-0">
                     {trigger}
-
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          icon="chevronDown"
-                          aria-label="Export presets"
-                          disabled={!editable}
-                          className="absolute inset-e-2 top-1/2 -translate-y-1/2"
-                          tooltip="Presets"
-                        />
-                      </DropdownMenuTrigger>
-
-                      <DropdownMenuContent align="end" className="w-56">
-                        <DropdownMenuGroup>
-                          <DropdownMenuLabel>Video</DropdownMenuLabel>
-                          {videoPresets.map((preset) => (
-                            <DropdownMenuItem
-                              key={preset.id}
-                              disabled={!editable}
-                              className="flex-col items-start gap-0.5"
-                              onSelect={() => applyPreset(preset)}
-                            >
-                              <span className="font-medium">{preset.label}</span>
-                              <span className="text-xs text-muted-foreground">
-                                {preset.description}
-                              </span>
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuGroup>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuGroup>
-                          <DropdownMenuLabel>Audio</DropdownMenuLabel>
-                          {audioPresets.map((preset) => (
-                            <DropdownMenuItem
-                              key={preset.id}
-                              disabled={!editable}
-                              className="flex-col items-start gap-0.5"
-                              onSelect={() => applyPreset(preset)}
-                            >
-                              <span className="font-medium">{preset.label}</span>
-                              <span className="text-xs text-muted-foreground">
-                                {preset.description}
-                              </span>
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    <TooltipProvider delayDuration={exportTooltipDelay} skipDelayDuration={0}>
+                      <ExportPresetMenu />
+                    </TooltipProvider>
                   </div>
                 );
               })}

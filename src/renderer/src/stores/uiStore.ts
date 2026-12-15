@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { DEFAULT_EXPORT_SETTINGS } from '../../../shared/defaults';
+import type { ExportPreferences } from '../../../shared/exportPreferences';
 import type { AppSettings, ExportSettings, VideoMetadata } from '../../../shared/types';
 import { buildOutputPath, getOutputDirectory } from '../lib/outputPath';
 
@@ -16,6 +17,8 @@ type UiState = {
   activeExportTarget: ActiveExportTarget | null;
   previewExportSettings: ExportSettings;
   lastEditableExportSettings: ExportSettings;
+  exportPreferences?: ExportPreferences;
+  exportPreferencesError?: boolean;
   mediaOverviewWidthPercent: number;
 
   setActivePanel: (panel: Panel) => void;
@@ -99,7 +102,7 @@ export const useUiStore = create<UiState>((set) => ({
     set((state) => ({
       activeExportTarget: { type: 'preview' },
       previewExportSettings: createPreviewExportSettings(
-        state.lastEditableExportSettings,
+        { ...state.lastEditableExportSettings, ...state.exportPreferences?.lastUsed },
         metadata,
         settings
       )

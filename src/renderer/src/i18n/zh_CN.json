@@ -115,6 +115,53 @@
   "layout": {
     "resizeMediaOverview": "调整媒体概览大小"
   },
+  "exportPresets": {
+    "title": "导出预设",
+    "tooltip": "预设",
+    "video": "视频",
+    "audio": "音频",
+    "custom": "自定义",
+    "new": "另存为新预设",
+    "name": "预设名称",
+    "save": "保存",
+    "duplicate": "该预设名称已存在。",
+    "remove": "删除预设 {{name}}",
+    "saveFailed": "无法保存导出偏好设置。",
+    "builtIn": {
+      "everyday-video": {
+        "label": "日常视频",
+        "description": "MP4 · 最高 1080p"
+      },
+      "small-shareable": {
+        "label": "小巧易分享",
+        "description": "MP4 · 最高 720p / 30 fps"
+      },
+      "big-screen": {
+        "label": "大屏观看",
+        "description": "MP4 · 最高 4K"
+      },
+      "ready-to-edit": {
+        "label": "适合剪辑",
+        "description": "MOV · ProRes · 较大文件"
+      },
+      "everyday-listening": {
+        "label": "日常收听",
+        "description": "MP3 · 256 kbps"
+      },
+      "high-quality-music": {
+        "label": "高品质音乐",
+        "description": "MP3 · 320 kbps"
+      },
+      "voice-podcasts": {
+        "label": "语音和播客",
+        "description": "MP3 · 128 kbps"
+      },
+      "audio-editing": {
+        "label": "音频编辑",
+        "description": "WAV · 无压缩 · 较大文件"
+      }
+    }
+  },
   "exportSettings": {
     "title": "导出设置",
     "resolution": "分辨率",

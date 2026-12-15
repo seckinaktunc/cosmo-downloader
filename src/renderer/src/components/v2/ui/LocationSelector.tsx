@@ -116,7 +116,7 @@ export function LocationSelector(): React.JSX.Element {
   return (
     <Field
       aria-label={t('exportSettings.savePath')}
-      className="grid h-10 min-w-0 grid-cols-2 gap-0 overflow-hidden rounded-md border"
+      className="grid h-10 min-w-0 grid-cols-2 gap-0 overflow-hidden rounded-none"
     >
       <Button
         type="button"
@@ -127,7 +127,7 @@ export function LocationSelector(): React.JSX.Element {
         tooltip={parts?.leadingPath && <span className="break-all">{parts.leadingPath}</span>}
         disabled={disabled && !downloadedPath}
         loading={choosing}
-        className="h-full min-w-0 justify-start rounded-none border-0 border-e border-inherit! bg-foreground/5 px-3 hover:bg-foreground/15 focus-visible:ring-inset disabled:opacity-100"
+        className="h-full min-w-0 justify-start rounded-none border-0 border-e border-inherit! bg-transparent px-3 hover:bg-foreground/15 focus-visible:ring-inset disabled:opacity-100"
         onClick={() => void handleLocationClick()}
       >
         <Icon name="folderOpen" className="shrink-0 opacity-50" />
@@ -137,7 +137,7 @@ export function LocationSelector(): React.JSX.Element {
           <span className="truncate text-foreground/50">{t('exportSettings.noSavePath')}</span>
         )}
       </Button>
-      <div className="flex min-w-0 items-center bg-foreground/5 bg-clip-padding has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring/50">
+      <div className="flex min-w-0 items-center bg-transparent bg-clip-padding has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring/50">
         <Button
           type="button"
           icon="reload"

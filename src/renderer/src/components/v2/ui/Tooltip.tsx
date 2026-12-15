@@ -60,7 +60,7 @@ function TooltipContent({
         {...props}
       >
         {children}
-        <TooltipPrimitive.Arrow className="z-50 size-2.5 -translate-y-1/2 rotate-45 rounded-[2px] bg-background fill-background border-b border-r" />
+        <TooltipPrimitive.Arrow className="z-50 size-2.5 -translate-y-1/2 rotate-45 rounded-[2px] bg-background fill-background" />
       </TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>
   );

@@ -6,6 +6,7 @@ import { useSettingsStore } from '../stores/settingsStore';
 import { useUpdateStore } from '../stores/updateStore';
 import { useVideoStore } from '../stores/videoStore';
 import { useSearchStore } from './searchStore';
+import { loadExportPreferences } from './exportPreferences';
 
 // Connect the existing services without importing any of the V1 UI components.
 export function useAppServices(): void {
@@ -22,7 +23,7 @@ export function useAppServices(): void {
   useEffect(() => {
     const search = useSearchStore.getState();
     void search.load();
-    void loadSettings();
+    void loadExportPreferences().then(loadSettings);
     void loadQueue();
     void loadHistory();
     void loadUpdates();

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
+import { exportOptions } from '@shared/exportPreferences';
 import type { AppSettings, VideoMetadata } from '@shared/types';
 import { useUiStore } from '@renderer/stores/uiStore';
 
@@ -41,6 +42,7 @@ beforeEach(() => {
     activePanel: 'metadata',
     previousMediaPanel: 'metadata',
     activeExportTarget: null,
+    exportPreferences: undefined,
     previewExportSettings: DEFAULT_EXPORT_SETTINGS,
     lastEditableExportSettings: DEFAULT_EXPORT_SETTINGS
   });
@@ -67,6 +69,35 @@ describe('useUiStore media panel history', () => {
 });
 
 describe('useUiStore per-video export settings', () => {
+  it('keeps reusable V2 choices across sources while resetting the title and trim range', () => {
+    const lastUsed = exportOptions({
+      outputFormat: 'webm',
+      videoCodec: 'vp9',
+      audioCodec: 'opus',
+      resolution: 2160,
+      frameRate: 60
+    });
+    useUiStore.setState({ exportPreferences: { lastUsed, presets: [] } });
+    const ui = useUiStore.getState();
+    ui.initializePreviewExportSettings(metadata('First', 120), settings);
+    expect(useUiStore.getState().previewExportSettings).toMatchObject(lastUsed);
+    ui.updatePreviewExportSettings({
+      resolution: 720,
+      frameRate: 30,
+      trimStartSeconds: 15,
+      trimEndSeconds: 60,
+      savePath: '/custom/First.webm'
+    });
+    ui.clearPreviewExportTarget();
+    ui.initializePreviewExportSettings(metadata('Second', 240), settings);
+    expect(useUiStore.getState().previewExportSettings).toEqual({
+      ...lastUsed,
+      trimStartSeconds: 0,
+      trimEndSeconds: 240,
+      savePath: '/custom/Second.webm'
+    });
+  });
+
   it('initializes preview settings from the last editable settings', () => {
     const lastSettings = { ...DEFAULT_EXPORT_SETTINGS, outputFormat: 'mkv' as const };
     useUiStore.getState().setLastEditableExportSettings(lastSettings);

@@ -115,6 +115,53 @@
   "layout": {
     "resizeMediaOverview": "Resize media overview"
   },
+  "exportPresets": {
+    "title": "Export presets",
+    "tooltip": "Presets",
+    "video": "Video",
+    "audio": "Audio",
+    "custom": "Custom",
+    "new": "Save as new preset",
+    "name": "Preset name",
+    "save": "Save",
+    "duplicate": "A preset with this name already exists.",
+    "remove": "Remove {{name}}",
+    "saveFailed": "Couldn’t save export preferences.",
+    "builtIn": {
+      "everyday-video": {
+        "label": "Everyday Video",
+        "description": "MP4 · Up to 1080p"
+      },
+      "small-shareable": {
+        "label": "Small & Shareable",
+        "description": "MP4 · Up to 720p / 30 fps"
+      },
+      "big-screen": {
+        "label": "Big Screen",
+        "description": "MP4 · Up to 4K"
+      },
+      "ready-to-edit": {
+        "label": "Ready to Edit",
+        "description": "MOV · ProRes · Larger files"
+      },
+      "everyday-listening": {
+        "label": "Everyday Listening",
+        "description": "MP3 · 256 kbps"
+      },
+      "high-quality-music": {
+        "label": "High Quality Music",
+        "description": "MP3 · 320 kbps"
+      },
+      "voice-podcasts": {
+        "label": "Voice & Podcasts",
+        "description": "MP3 · 128 kbps"
+      },
+      "audio-editing": {
+        "label": "Audio for Editing",
+        "description": "WAV · Uncompressed · Large files"
+      }
+    }
+  },
   "exportSettings": {
     "title": "Export Settings",
     "resolution": "Resolution",
