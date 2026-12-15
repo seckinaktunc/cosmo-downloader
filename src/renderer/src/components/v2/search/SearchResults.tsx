@@ -14,7 +14,7 @@ import { Button } from '../ui/Button';
 import { Icon } from '../ui/Icon';
 import { Logo } from '../ui/Logo';
 import { Skeleton } from '../ui/Skeleton';
-import Thumbnail from '../ui/Thumbnail';
+import { Thumbnail } from '../ui/Thumbnail';
 
 type ResultsProps = {
   id: string;
@@ -79,11 +79,7 @@ export function SearchResults({ id, active, highlight, select }: ResultsProps): 
         disabled={saved && updatingLocal}
         onClick={() => select(item)}
       >
-        <Thumbnail
-          src={item.thumbnail}
-          duration={item.duration}
-          className="h-12 shrink-0 rounded-md [&>img]:w-full [&>img]:object-cover [&>span]:bottom-0.5 [&>span]:right-0.5 [&>span]:px-1 [&>span]:py-0 [&>span]:text-[10px]"
-        />
+        <Thumbnail src={item.thumbnail} duration={item.duration} size="xs" />
         <span className="min-w-0 flex-1 space-y-0.5">
           <span className="block truncate font-medium">{item.title}</span>
           <span className="block truncate text-xs text-muted-foreground">

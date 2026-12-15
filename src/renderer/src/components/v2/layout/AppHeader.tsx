@@ -1,11 +1,9 @@
 import { Button } from '@renderer/components/v2/ui/Button';
 import DownloadButton from '@renderer/components/v2/ui/DownloadButton';
 import { Icon } from '@renderer/components/v2/ui/Icon';
-import Thumbnail from '@renderer/components/v2/ui/Thumbnail';
-import { useDisplayMetadata } from '@renderer/hooks/useDisplayMetadata';
-import { useQueueStore } from '@renderer/stores/queueStore';
+import { Thumbnail } from '@renderer/components/v2/ui/Thumbnail';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
-import { useVideoStore } from '@renderer/stores/videoStore';
+import { useSummaryMedia } from '@renderer/v2/useSummaryMedia';
 import { cn } from 'cn';
 import { SearchBar } from '../search/SearchBar';
 import { useTranslation } from 'react-i18next';
@@ -13,14 +11,9 @@ import { useTranslation } from 'react-i18next';
 export default function AppHeader(): React.JSX.Element {
   const { t } = useTranslation();
   const settings = useSettingsStore((state) => state.settings);
-  const activeQueueItemId = useQueueStore((state) => state.activeItemId);
   const updateSettings = useSettingsStore((state) => state.update);
   const environment = useSettingsStore((state) => state.environment);
-  const metadata = useVideoStore((state) => state.metadata);
-  const displayMetadata = useDisplayMetadata();
-  const queueItems = useQueueStore((state) => state.items);
-  const activeItem = queueItems.find((item) => item.id === activeQueueItemId);
-  const summaryMetadata = activeItem?.metadata ?? displayMetadata ?? metadata;
+  const { metadata: summaryMetadata } = useSummaryMedia();
   const isMac = environment?.platform === 'darwin';
   const isWindows = environment?.platform === 'win32';
   const compactMode = settings?.compactMode ?? false;
@@ -96,7 +89,8 @@ export default function AppHeader(): React.JSX.Element {
           <Thumbnail
             src={summaryMetadata?.thumbnail}
             duration={summaryMetadata?.duration}
-            className="h-12 rounded-e-none"
+            size="xs"
+            className="rounded-e-none"
           />
         )}
         <SearchBar compact={compactMode} isWindows={isWindows} />
