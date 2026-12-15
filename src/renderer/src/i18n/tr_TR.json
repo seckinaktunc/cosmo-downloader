@@ -275,6 +275,8 @@
     "duplicateMessage": "Bu video zaten kuyrukta. Geçerli ayarlarla başka bir kopya eklensin mi?",
     "itemActions": "Kuyruk öğesi işlemleri",
     "actions": {
+      "reorder": "{{title}} öğesini taşı",
+      "pause": "Kuyruğu Duraklat",
       "retry": "Yeniden dene",
       "skip": "Atla",
       "remove": "Kaldır"

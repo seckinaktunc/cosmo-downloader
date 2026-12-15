@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@renderer/components/v
 import React from 'react';
 import { useUiStore } from '@renderer/stores/uiStore';
 import { ExportPresetMenu } from './ExportPresetMenu';
+import { MediaSidebar } from './MediaSidebar';
 import { TooltipProvider } from '../ui/Tooltip';
 
 const exportTooltipDelay = 250;
@@ -49,14 +50,8 @@ export default function MainContent(): React.JSX.Element {
   return (
     <main className="px-2 h-full">
       <ResizablePanelGroup orientation="horizontal">
-        <ResizablePanel
-          defaultSize="30%"
-          minSize="25%"
-          className="bg-background/25 rounded-lg border"
-        >
-          <div className="flex h-full items-center justify-center p-6">
-            <span className="font-semibold">Sidebar</span>
-          </div>
+        <ResizablePanel defaultSize="30%" minSize="25%">
+          <MediaSidebar />
         </ResizablePanel>
         <ResizableHandle className="my-2 mx-0.5" />
         <ResizablePanel defaultSize="70%" minSize="50%">

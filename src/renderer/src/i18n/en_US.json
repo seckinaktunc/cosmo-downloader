@@ -275,6 +275,8 @@
     "duplicateMessage": "This video is already in the queue. Add another copy with the current settings?",
     "itemActions": "Queue item actions",
     "actions": {
+      "reorder": "Reorder {{title}}",
+      "pause": "Pause Queue",
       "retry": "Retry",
       "skip": "Skip",
       "remove": "Remove"

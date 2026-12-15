@@ -1,0 +1,199 @@
+import { cn } from '@renderer/lib/utils';
+import type { MediaSelection } from '@renderer/v2/useMediaSelection';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { DownloadHistoryEntry, QueueItem } from '../../../../../shared/types';
+import { Button } from './Button';
+import { Empty, EmptyMedia, EmptyTitle } from './Empty';
+import { Icon } from './Icon';
+import { Progress } from './Progress';
+import { Thumbnail } from '@renderer/components/v2/ui/Thumbnail';
+
+type MediaListProps = {
+  selection: MediaSelection;
+  empty: boolean;
+  loading?: boolean;
+  error?: string;
+  canClear?: boolean;
+  onClear: () => Promise<void>;
+  onDelete: (ids: string[]) => Promise<void>;
+  controls?: ReactNode;
+  children: ReactNode;
+};
+
+export function MediaList({
+  selection,
+  empty,
+  loading,
+  error,
+  canClear = !empty,
+  onClear,
+  onDelete,
+  controls,
+  children
+}: MediaListProps): React.JSX.Element {
+  const { t } = useTranslation();
+  const list = useRef<HTMLDivElement>(null);
+  const { tab, activeId, selectedIds, clear } = selection;
+  const count = selectedIds.size;
+
+  useEffect(() => {
+    if (activeId) {
+      list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeId]);
+
+  return (
+    <section className="relative flex h-full min-h-0 flex-col">
+      <div
+        ref={list}
+        role="list"
+        aria-label={t(`${tab}.title`)}
+        className="scroll-fade-y min-h-0 flex-1 divide-y overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) clear();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !event.currentTarget.querySelector('[data-dragging]'))
+            clear();
+        }}
+      >
+        {empty ? (
+          <Empty className="h-full gap-2 text-muted-foreground">
+            <EmptyMedia variant="icon">
+              <Icon name={loading ? 'spinner' : tab === 'history' ? 'history' : 'list'} />
+            </EmptyMedia>
+            {!loading && <EmptyTitle>{t(`${tab}.empty`)}</EmptyTitle>}
+          </Empty>
+        ) : (
+          children
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="line-clamp-2 px-3 pb-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      {(canClear || controls) && (
+        <div className="absolute bottom-0 flex items-center w-full p-2">
+          {canClear && (
+            <Button
+              type="button"
+              variant={count ? 'destructive' : 'secondary'}
+              className={cn('min-w-0 flex-1 w-full', !count && 'text-muted-foreground')}
+              icon="trash"
+              label={count ? t('actions.deleteCount', { count }) : t('actions.clear')}
+              onClick={() => void (count ? onDelete([...selectedIds]) : onClear())}
+            />
+          )}
+          {controls}
+        </div>
+      )}
+    </section>
+  );
+}
+
+type MediaRowProps = {
+  item: DownloadHistoryEntry | QueueItem;
+  selection: MediaSelection;
+  status: string;
+  detail: string;
+  handle?: ReactNode;
+  position?: number;
+  progress?: number;
+  children?: ReactNode;
+  onRemove: () => Promise<void>;
+};
+
+export function MediaRow({
+  item,
+  selection,
+  status,
+  detail,
+  handle,
+  position,
+  progress,
+  children,
+  onRemove
+}: MediaRowProps): React.JSX.Element {
+  const { t } = useTranslation();
+  const description = useId();
+  const current = selection.activeId === item.id;
+  const selected = selection.selectedIds.has(item.id);
+  const running = item.status === 'active';
+  const failed = item.status === 'failed' || item.status === 'fetch_failed';
+  const remove = t(running ? 'queue.actions.skip' : 'queue.actions.remove');
+
+  return (
+    <div
+      className={cn(
+        'group/row relative flex h-[76px] min-w-0 items-center gap-2 rounded-md p-2 transition-colors',
+        selection.tab === 'queue' && 'ps-0 gap-1.5',
+        current || selected ? 'bg-foreground/10' : 'hover:bg-foreground/5',
+        selected && 'ring-1 ring-inset ring-primary/60'
+      )}
+    >
+      <button
+        type="button"
+        aria-current={current}
+        aria-pressed={selected || current}
+        aria-label={item.metadata.title}
+        title={item.error || item.metadata.title}
+        aria-describedby={description}
+        className="absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={(event) => selection.activate(event, item.id)}
+      />
+      {handle}
+      <div className="pointer-events-none relative shrink-0">
+        <Thumbnail src={item.metadata.thumbnail} duration={item.metadata.duration} size="sm" />
+        {children && (
+          <div className="absolute inset-0 hidden items-center justify-center rounded-md bg-black/70 text-white empty:hidden! group-hover/row:flex group-focus-within/row:flex [&_button]:pointer-events-auto">
+            {children}
+          </div>
+        )}
+      </div>
+      <div className="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5">
+        <div
+          id={description}
+          className="flex items-center gap-1.5 pe-5 text-xs text-muted-foreground"
+        >
+          <span
+            className={cn(
+              'size-1.5 shrink-0 rounded-full bg-muted-foreground',
+              running && 'animate-pulse bg-green',
+              item.status === 'completed' && 'bg-green',
+              failed && 'bg-destructive',
+              item.status === 'pending' && 'bg-yellow'
+            )}
+          />
+          <span className={cn('truncate', failed && 'text-destructive')}>{status}</span>
+        </div>
+        <span className="truncate font-medium">{item.metadata.title}</span>
+        <span
+          className={cn(
+            'truncate text-xs text-muted-foreground',
+            failed && item.error && 'text-destructive'
+          )}
+        >
+          {item.error || detail}
+        </span>
+        {running && <Progress value={progress} shimmer className="h-1" aria-label={status} />}
+      </div>
+      {position && (
+        <span className="pointer-events-none absolute end-2 top-2 text-xs tabular-nums text-muted-foreground group-hover/row:hidden group-focus-within/row:hidden">
+          #{position}
+        </span>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        icon="close"
+        className="pointer-events-none absolute end-1 top-1 text-muted-foreground opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100"
+        tooltip={remove}
+        aria-label={remove}
+        onClick={() => void onRemove()}
+      />
+    </div>
+  );
+}

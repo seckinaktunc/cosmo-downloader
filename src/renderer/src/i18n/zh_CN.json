@@ -275,6 +275,8 @@
     "duplicateMessage": "此视频已在队列中。是否使用当前设置再添加一个副本？",
     "itemActions": "队列项目操作",
     "actions": {
+      "reorder": "调整 {{title}} 的顺序",
+      "pause": "暂停队列",
       "retry": "重试",
       "skip": "跳过",
       "remove": "移除"
