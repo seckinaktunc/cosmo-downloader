@@ -1,6 +1,6 @@
 # Privacy Policy
 
-*Last updated: 2026-12-14*
+_Last updated: 2026-12-14_
 
 Cosmo Downloader is designed to be a **local-only tool**. This document explains what the app does and does not do with your data. It is written to match the actual behavior of the code, not marketing claims.
 
@@ -60,11 +60,12 @@ All user data lives under the Electron **userData** directory:
 Typical contents:
 
 ```text
-settings.json  - your preferences (codec defaults, cookie source, update settings, etc.)
-queue.json     - pending download queue, persisted across restarts
-history.json   - completed download history
-search.json    - V2 search platform, Queue and History checkboxes, and recent searches
-logs/          - per-download logs from yt-dlp and FFmpeg
+settings.json            - your preferences (codec defaults, cookie source, update settings, etc.)
+queue.json               - pending download queue, persisted across restarts
+history.json             - completed download history
+search.json              - V2 search platform, Queue and History checkboxes, and recent searches
+export-preferences.json  - V2 custom preset names, saved export options, and last-used export options
+logs/                    - per-download logs from yt-dlp and FFmpeg
 ```
 
 While a download is running, the app also creates temporary working files under the OS temporary directory. These are cleaned up at the end of each job.

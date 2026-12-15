@@ -69,6 +69,24 @@ The **Include** checkboxes control those two groups independently.
 Links from any supported site work regardless of the search platform. Compact
 mode accepts links only. Expand the window to return to your search.
 
+The left sidebar opens on **History** the first time you use V2. Switch between
+**History** and **Queue** using the tabs at the top of the sidebar. V2 remembers
+the last tab you used.
+
+Click the bottom-bar thumbnail to open the media overview in the sidebar.
+It follows the media shown in the bottom bar. Click the thumbnail again, use
+the **×** button, or press Escape to return to the list.
+
+In **Queue**, drag a pending download by its grip to change the order. With
+the grip focused, press Space, use the arrow keys, then press Space to drop
+or Escape to cancel. Ctrl-click or Command-click rows to move or delete a group.
+
+Open the arrow beside **Export Settings** to browse Video, Audio, and Custom
+presets. Under **Custom**, choose **Save as new preset** to name the current
+settings. Hover over a custom preset or focus it with the keyboard to reveal
+the **×** button. V2 remembers manual changes across restarts. Each new file
+gets its own name and starts with the full duration selected.
+
 You can run `npm run dev` and `npm run dev:v2` side by side. V2 uses `out-v2/` for
 build output and a separate `cosmo-downloader-v2-dev` profile under Electron's
 application-data directory. Its settings, queue, history, logs, and caches are
