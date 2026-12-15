@@ -12,6 +12,8 @@ export const IPC_CHANNELS = {
   settings: {
     get: 'settings:get',
     update: 'settings:update',
+    getExportPreferences: 'settings:get-export-preferences',
+    saveExportPreferences: 'settings:save-export-preferences',
     chooseOutputPath: 'settings:choose-output-path'
   },
   clipboard: {

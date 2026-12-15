@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc';
+import type { ExportPreferences } from '../shared/exportPreferences';
 import type {
   LocalSearchRequest,
   LocalSearchResults,
@@ -67,6 +68,8 @@ export type CosmoApi = {
   };
   settings: {
     get: () => Promise<IpcResult<AppSettings>>;
+    getExportPreferences: () => Promise<IpcResult<ExportPreferences>>;
+    saveExportPreferences: (preferences: ExportPreferences) => Promise<IpcResult<null>>;
     update: (update: SettingsUpdate) => Promise<IpcResult<AppSettings>>;
     chooseOutputPath: (
       request: ChooseOutputPathRequest
@@ -193,6 +196,9 @@ const api: CosmoApi = {
   },
   settings: {
     get: () => invoke<AppSettings>(IPC_CHANNELS.settings.get),
+    getExportPreferences: () => invoke(IPC_CHANNELS.settings.getExportPreferences),
+    saveExportPreferences: (preferences) =>
+      invoke(IPC_CHANNELS.settings.saveExportPreferences, preferences),
     update: (update) => invoke<AppSettings>(IPC_CHANNELS.settings.update, update),
     chooseOutputPath: (request) =>
       invoke<ChooseOutputPathResult | null>(IPC_CHANNELS.settings.chooseOutputPath, request)

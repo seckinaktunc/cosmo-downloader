@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { existsSync, statSync } from 'fs';
 import { dirname, join, parse } from 'path';
 import { IPC_CHANNELS } from '../../shared/ipc';
+import type { ExportPreferences } from '../../shared/exportPreferences';
 import type { LocalSearchRequest, SearchRequest, SearchSettings } from '../../shared/search';
 import type {
   AppEnvironment,
@@ -33,6 +34,7 @@ import type {
 } from '../../shared/types';
 import { detectCookieBrowsers } from '../services/browserDetector';
 import { SettingsService } from '../services/settingsService';
+import { ExportPreferencesService } from '../services/exportPreferencesService';
 import { BinaryService } from '../services/binaryService';
 import { VideoMetadataService } from '../services/videoMetadataService';
 import { DownloadService } from '../services/downloadService';
@@ -71,6 +73,9 @@ export type RegisteredServices = {
 export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): RegisteredServices {
   const compactWindows = new WeakMap<BrowserWindow, CompactWindowController>();
   const settingsService = new SettingsService();
+  const exportPreferences = new ExportPreferencesService(
+    join(app.getPath('userData'), 'export-preferences.json')
+  );
   const cacheBudgetCoordinator = new CacheBudgetCoordinator(
     settingsService.get().cacheLimitMb * 1024 * 1024
   );
@@ -113,6 +118,7 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
     metadataCoordinator.dispose();
     void Promise.allSettled([
       queueService.dispose(),
+      exportPreferences.dispose(),
       searchService.dispose(),
       historyService.dispose(),
       settingsService.dispose()
@@ -148,6 +154,18 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
   );
 
   ipcMain.handle(IPC_CHANNELS.settings.get, () => ok(settingsService.get()));
+  ipcMain.handle(IPC_CHANNELS.settings.getExportPreferences, () => ok(exportPreferences.get()));
+  ipcMain.handle(
+    IPC_CHANNELS.settings.saveExportPreferences,
+    async (_event, preferences: ExportPreferences) => {
+      try {
+        await exportPreferences.save(preferences);
+        return ok(null);
+      } catch {
+        return fail('UNKNOWN', 'Unable to save export preferences.');
+      }
+    }
+  );
 
   ipcMain.handle(IPC_CHANNELS.settings.update, async (_event, update: SettingsUpdate) => {
     const settings = await settingsService.update(update);
