@@ -60,6 +60,7 @@ export function createDefaultSettings(downloadsPath: string): AppSettings {
     cookiesBrowser: 'none',
     alwaysOnTop: false,
     compactMode: false,
+    ambientLightEnabled: true,
     lastMediaTab: 'history',
     clipboardPrefetchEnabled: true,
     cacheLimitMb: 50,

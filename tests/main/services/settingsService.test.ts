@@ -65,6 +65,16 @@ describe('mergeSettings', () => {
     expect(mergeSettings(defaults, { compactMode: true }).compactMode).toBe(true);
   });
 
+  it('enables ambient light by default and respects a saved opt-out', () => {
+    const defaults = createDefaultSettings('/downloads');
+    expect(defaults.ambientLightEnabled).toBe(true);
+    expect(mergeSettings(defaults, {}).ambientLightEnabled).toBe(true);
+    expect(mergeSettings(defaults, { ambientLightEnabled: 'false' }).ambientLightEnabled).toBe(
+      true
+    );
+    expect(mergeSettings(defaults, { ambientLightEnabled: false }).ambientLightEnabled).toBe(false);
+  });
+
   it('opens History for new profiles and ignores unknown media tabs', () => {
     const defaults = createDefaultSettings('/downloads');
 
@@ -154,12 +164,13 @@ describe('SettingsService persistence', () => {
     const filePath = createTempSettingsPath();
     const service = new SettingsService(filePath);
 
-    await service.update({ lastMediaTab: 'queue' });
+    await service.update({ lastMediaTab: 'queue', ambientLightEnabled: false });
     await service.update({ alwaysOnTop: true, compactMode: true, interfaceLanguage: 'tr_TR' });
 
     const reloaded = new SettingsService(filePath);
     expect(reloaded.get()).toMatchObject({
       alwaysOnTop: true,
+      ambientLightEnabled: false,
       lastMediaTab: 'queue',
       compactMode: true,
       interfaceLanguage: 'tr_TR'

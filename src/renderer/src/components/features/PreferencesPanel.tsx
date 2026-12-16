@@ -15,7 +15,11 @@ import { SelectField } from '../ui/SelectField';
 import { Switch } from '../ui/Switch';
 import { Tooltip } from '../ui/Tooltip';
 
-export function PreferencesPanel(): React.JSX.Element {
+export function PreferencesPanel({
+  showAmbientLight = false
+}: {
+  showAmbientLight?: boolean;
+}): React.JSX.Element {
   const { t } = useTranslation();
   const settings = useSettingsStore((state) => state.settings);
   const environment = useSettingsStore((state) => state.environment);
@@ -169,6 +173,16 @@ export function PreferencesPanel(): React.JSX.Element {
               onChange={(interfaceLanguage) => void update({ interfaceLanguage })}
             />
           </div>
+          {showAmbientLight && (
+            <div className="p-4">
+              <Switch
+                label={t('preferences.ambientLight')}
+                checked={settings.ambientLightEnabled ?? true}
+                onChange={(ambientLightEnabled) => void update({ ambientLightEnabled })}
+                description={t('preferences.ambientLightDescription')}
+              />
+            </div>
+          )}
           <div className="p-4">
             <SelectField<CookieBrowser>
               label={t('preferences.cookiesBrowser')}

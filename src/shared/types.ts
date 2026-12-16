@@ -67,6 +67,7 @@ export type AppSettings = {
   cookiesBrowser: CookieBrowser;
   alwaysOnTop: boolean;
   compactMode: boolean;
+  ambientLightEnabled?: boolean;
   lastMediaTab?: MediaTab;
   clipboardPrefetchEnabled: boolean;
   cacheLimitMb: number;

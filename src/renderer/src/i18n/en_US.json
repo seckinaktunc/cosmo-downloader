@@ -65,6 +65,8 @@
       "general": "General",
       "metadata": "Advanced"
     },
+    "ambientLight": "Ambient light",
+    "ambientLightDescription": "Use the thumbnail in the bottom bar to softly tint the background. Hidden in compact mode.",
     "hardwareAcceleration": "Hardware acceleration",
     "hardwareAccelerationDescription": "Uses GPU for better processing performance (recommended).",
     "automaticUpdates": "Check for updates automatically",

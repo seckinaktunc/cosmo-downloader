@@ -33,7 +33,7 @@ const tabs: MainContentTabItem[] = [
     id: 'preferences',
     title: 'Preferences',
     icon: 'settings',
-    content: <PreferencesPanel />
+    content: <PreferencesPanel showAmbientLight />
   },
   { id: 'logs', icon: 'logs', content: <LogsPanel /> }
 ];
@@ -61,7 +61,7 @@ export default function MainContent(): React.JSX.Element {
               if (value === 'exportSettings' || value === 'preferences' || value === 'logs')
                 setActiveTab(value);
             }}
-            className="size-full gap-0 bg-background/25 rounded-lg border overflow-hidden"
+            className="size-full gap-0 bg-background/50 rounded-lg border overflow-hidden"
           >
             <TabsList className="grid grid-cols-[1fr_1fr_auto]">
               {tabs.map((tab) => {

@@ -1,4 +1,5 @@
 import AppHeader from '@renderer/components/v2/layout/AppHeader';
+import { AmbientLight } from '@renderer/components/v2/layout/AmbientLight';
 import { DirectionProvider } from '@renderer/components/v2/layout/DirectionProvider';
 import MainContent from '@renderer/components/v2/layout/MainContent';
 import { TooltipProvider } from '@renderer/components/v2/ui/Tooltip';
@@ -62,10 +63,13 @@ export default function App(): React.JSX.Element {
         <div
           dir={direction}
           className={cn(
-            'grid',
+            'isolate grid',
             compactMode ? 'grid-rows-[auto_auto]' : 'h-screen grid-rows-[auto_minmax(0,1fr)_auto]'
           )}
         >
+          {settings && !compactMode && (
+            <AmbientLight enabled={settings.ambientLightEnabled ?? true} />
+          )}
           <div ref={headerRef} data-slot="app-header">
             <AppHeader />
           </div>

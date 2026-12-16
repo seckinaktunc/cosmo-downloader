@@ -138,7 +138,7 @@
     @apply border-border outline-ring/50 select-none;
   }
   body {
-    @apply bg-background/90 bg-radial-[at_100%_100%] from-white/10 to-transparent to-75% font-sans text-foreground;
+    @apply bg-background/85 bg-radial-[at_100%_100%] from-white/10 to-transparent to-75% font-sans text-foreground;
   }
 }
 
@@ -146,6 +146,25 @@ button,
 input,
 select {
   font: inherit;
+}
+
+[data-slot='ambient-light'] {
+  opacity: 0.35;
+  mask-image: radial-gradient(ellipse 105% 110% at bottom left, black, transparent 98%);
+}
+
+[data-slot='ambient-light'] img {
+  /* Blur a small surface before enlarging it to cover the window and soften the edges. */
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 32%;
+  height: 32%;
+  object-fit: cover;
+  object-position: bottom left;
+  filter: blur(clamp(16px, 2.5vw, 72px)) saturate(1.6);
+  transform: scale(4);
+  mix-blend-mode: plus-lighter;
 }
 
 [data-radix-popper-content-wrapper]:has(> [data-slot='combobox-content'][data-state='closed']) {

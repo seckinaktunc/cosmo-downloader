@@ -85,6 +85,10 @@ export function mergeSettings(defaults: AppSettings, saved: unknown): AppSetting
         : defaults.cookiesBrowser,
     alwaysOnTop: typeof saved.alwaysOnTop === 'boolean' ? saved.alwaysOnTop : defaults.alwaysOnTop,
     compactMode: typeof saved.compactMode === 'boolean' ? saved.compactMode : defaults.compactMode,
+    ambientLightEnabled:
+      typeof saved.ambientLightEnabled === 'boolean'
+        ? saved.ambientLightEnabled
+        : defaults.ambientLightEnabled,
     lastMediaTab:
       saved.lastMediaTab === 'history' || saved.lastMediaTab === 'queue'
         ? saved.lastMediaTab

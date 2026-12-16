@@ -19,7 +19,7 @@ export function MediaSidebar(): React.JSX.Element {
       <CollapsibleContent
         id="media-overview"
         inert={!open}
-        className="absolute inset-0 origin-bottom-left overflow-hidden rounded-lg border bg-background/25 text-sm duration-200 ease-out data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-90 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-90 motion-reduce:animate-none! rtl:origin-bottom-right"
+        className="absolute inset-0 origin-bottom-left overflow-hidden rounded-lg border bg-background/50 text-sm duration-200 ease-out data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-90 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-90 motion-reduce:animate-none! rtl:origin-bottom-right"
       >
         <MediaOverview />
       </CollapsibleContent>
@@ -40,7 +40,7 @@ function MediaTabs({ hiddenByOverview }: { hiddenByOverview: boolean }): React.J
       onValueChange={(tab) => {
         if (tab === 'history' || tab === 'queue') openMediaTab(tab);
       }}
-      className="@container size-full gap-0 overflow-hidden rounded-lg border bg-background/25 inert:opacity-0 motion-safe:transition-opacity motion-safe:duration-150"
+      className="@container size-full gap-0 overflow-hidden rounded-lg border bg-background/50 inert:opacity-0 motion-safe:transition-opacity motion-safe:duration-150"
     >
       <TabsList className="grid grid-cols-2">
         {(['history', 'queue'] as const).map((tab) => {

@@ -77,6 +77,10 @@ Click the bottom-bar thumbnail to open the media overview in the sidebar.
 It follows the media shown in the bottom bar. Click the thumbnail again, use
 the **×** button, or press Escape to return to the list.
 
+**Ambient light** uses the bottom-bar thumbnail to tint the background in the
+full window. It's on by default and hidden in compact mode. You can turn it
+off under **Preferences → General**.
+
 In **Queue**, drag a pending download by its grip to change the order. With
 the grip focused, press Space, use the arrow keys, then press Space to drop
 or Escape to cancel. Ctrl-click or Command-click rows to move or delete a group.
