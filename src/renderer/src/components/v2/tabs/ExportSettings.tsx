@@ -206,7 +206,7 @@ export function ExportSettings(): React.JSX.Element {
   }));
 
   return (
-    <section ref={contentRef} className="min-w-0 divide-y text-foreground">
+    <section ref={contentRef} className="flex min-h-full min-w-0 flex-col divide-y text-foreground">
       <div className="p-3">
         <ExportChoices
           label={t('exportSettings.format')}
@@ -306,9 +306,11 @@ export function ExportSettings(): React.JSX.Element {
           />
         </div>
       </div>
-      <LocationSelector
-        key={JSON.stringify([target, metadata?.requestId, readOnly, downloadedPath])}
-      />
+      <div className="mt-auto p-3">
+        <LocationSelector
+          key={JSON.stringify([target, metadata?.requestId, readOnly, downloadedPath])}
+        />
+      </div>
     </section>
   );
 }
