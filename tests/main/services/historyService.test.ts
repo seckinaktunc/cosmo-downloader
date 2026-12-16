@@ -112,6 +112,20 @@ afterEach(async () => {
 });
 
 describe('HistoryService', () => {
+  it('looks up the on-disk size of a completed download by history ID', async () => {
+    const { service, filePath } = createHistoryService();
+    const entry = service.addStarted(queueItem('size'));
+    const outputPath = filePath + '.mp4';
+    writeFileSync(outputPath, Buffer.alloc(1234));
+
+    expect(await service.getFileSize(entry.id)).toBeNull();
+    await service.update(entry.id, 'completed', { outputPath });
+    expect(await service.getFileSize(entry.id)).toBe(1234);
+    expect(await service.getFileSize(outputPath)).toBeNull();
+    rmSync(outputPath);
+    expect(await service.getFileSize(entry.id)).toBeNull();
+  });
+
   it('merges missing video bitrate and trim settings into persisted history entries', () => {
     const directory = mkdtempSync(join(tmpdir(), 'cosmo-history-'));
     tempDirs.push(directory);

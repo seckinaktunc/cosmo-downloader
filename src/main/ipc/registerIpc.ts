@@ -384,6 +384,10 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
     historyService.startDownload(event.sender, downloadService, request.entryId)
   );
 
+  ipcMain.handle(IPC_CHANNELS.history.getFileSize, async (_event, request: HistoryItemRequest) =>
+    ok(await historyService.getFileSize(request.entryId))
+  );
+
   ipcMain.handle(IPC_CHANNELS.history.openOutput, (_event, request: HistoryItemRequest) => {
     return historyService.openOutput(request.entryId)
       ? ok(null)

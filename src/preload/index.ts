@@ -142,6 +142,7 @@ export type CosmoApi = {
     ) => Promise<IpcResult<DownloadHistoryEntry>>;
     requeue: (request: HistoryItemRequest) => Promise<IpcResult<QueueSnapshot>>;
     startDownload: (request: HistoryItemRequest) => Promise<IpcResult<DownloadProgress>>;
+    getFileSize: (request: HistoryItemRequest) => Promise<IpcResult<number | null>>;
     openOutput: (request: HistoryItemRequest) => Promise<IpcResult<null>>;
     openMedia: (request: HistoryItemRequest) => Promise<IpcResult<null>>;
     openFolder: (request: HistoryItemRequest) => Promise<IpcResult<null>>;
@@ -278,6 +279,7 @@ const api: CosmoApi = {
     requeue: (request) => invoke<QueueSnapshot>(IPC_CHANNELS.history.requeue, request),
     startDownload: (request) =>
       invoke<DownloadProgress>(IPC_CHANNELS.history.startDownload, request),
+    getFileSize: (request) => invoke<number | null>(IPC_CHANNELS.history.getFileSize, request),
     openOutput: (request) => invoke<null>(IPC_CHANNELS.history.openOutput, request),
     openMedia: (request) => invoke<null>(IPC_CHANNELS.history.openMedia, request),
     openFolder: (request) => invoke<null>(IPC_CHANNELS.history.openFolder, request),

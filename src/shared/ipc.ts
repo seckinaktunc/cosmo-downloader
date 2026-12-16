@@ -77,6 +77,7 @@ export const IPC_CHANNELS = {
     updateExportSettings: 'history:update-export-settings',
     requeue: 'history:requeue',
     startDownload: 'history:start-download',
+    getFileSize: 'history:get-file-size',
     openOutput: 'history:open-output',
     openMedia: 'history:open-media',
     openFolder: 'history:open-folder',

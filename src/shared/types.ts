@@ -118,6 +118,7 @@ export type ScrubPreviewStoryboard = {
 
 export type VideoMetadata = {
   requestId: string;
+  fetchedAt?: string;
   url: string;
   webpageUrl?: string;
   platform?: string;

@@ -1,6 +1,7 @@
 import { app, clipboard, shell, type WebContents, webContents } from 'electron';
 import { randomUUID } from 'crypto';
 import { existsSync } from 'fs';
+import { stat } from 'fs/promises';
 import { join } from 'path';
 import type {
   DownloadHistoryEntry,
@@ -323,6 +324,19 @@ export class HistoryService {
     return this.entries.find(
       (entry) => entry.status === 'fetched' && entry.metadata.requestId === requestId
     );
+  }
+
+  async getFileSize(entryId: string): Promise<number | null> {
+    const entry = this.find(entryId);
+    if (entry?.status !== 'completed' || !entry.outputPath) return null;
+
+    try {
+      const file = await stat(entry.outputPath);
+      return file.isFile() ? file.size : null;
+    } catch {
+      // A saved download may have been moved or its drive disconnected.
+      return null;
+    }
   }
 
   openOutput(entryId: string): boolean {

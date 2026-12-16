@@ -515,7 +515,8 @@ export class VideoMetadataService {
 
       const parsed = JSON.parse(result.stdout) as RawYtDlpMetadata;
       const metadata = parseMetadata(requestId, normalizedUrl, parsed);
-      appendLog(`\n[${now()}] Fetch completed.\n`);
+      metadata.fetchedAt = now();
+      appendLog(`\n[${metadata.fetchedAt}] Fetch completed.\n`);
       emitFetchLifecycle('succeeded');
       return { ok: true, data: metadata };
     } catch (error) {
