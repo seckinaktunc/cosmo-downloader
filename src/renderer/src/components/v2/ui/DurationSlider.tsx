@@ -15,8 +15,8 @@ import {
   getScrubPreviewSpriteLayout
 } from '@renderer/lib/scrubPreviewLayout';
 import { computeFloatingPosition } from '@renderer/lib/floatingPosition';
-import { Card } from './Card';
 import { Field, FieldTitle } from './Field';
+import { hoverCardStyles } from './HoverCard';
 import { Icon } from './Icon';
 import { InputGroup, InputGroupInput, InputGroupText } from './InputGroup';
 import { Slider } from './Slider';
@@ -125,27 +125,27 @@ function DurationPreview({
 
   if (!open || !imageUrl || !frame) return null;
 
-  const width = size.width + 10;
+  const timeHeight = 32;
   const floating = computeFloatingPosition({
     anchor: { type: 'point', point: position },
-    size: { width, height: size.height + 30 },
+    size: { width: size.width, height: size.height + timeHeight },
     viewport: { width: window.innerWidth, height: window.innerHeight },
     placement: 'top',
     offset: 16
   });
 
   return createPortal(
-    <Card
+    <div
       data-slot="duration-preview"
       role="img"
       aria-label={`Scrub preview at ${formatTimecode(position.timeSeconds)}`}
-      className="pointer-events-none fixed z-50 gap-1 bg-foreground/5 backdrop-brightness-50 backdrop-blur-xl border ring-0 p-1 text-popover-foreground"
-      style={{ left: floating.left, top: floating.top, width }}
+      className={cn(hoverCardStyles, 'pointer-events-none fixed z-50 overflow-hidden')}
+      style={{ left: floating.left, top: floating.top, width: size.width }}
     >
       <div
         aria-hidden="true"
-        className="relative overflow-hidden rounded-sm bg-black"
-        style={{ width: size.width, height: size.height }}
+        className="relative overflow-hidden bg-black"
+        style={{ height: size.height }}
       >
         <div
           style={{
@@ -161,10 +161,13 @@ function DurationPreview({
           }}
         />
       </div>
-      <div className="flex h-5 items-center justify-center text-xs tabular-nums">
+      <div
+        className="flex items-center justify-center border-t text-xs font-medium tabular-nums"
+        style={{ height: timeHeight }}
+      >
         {formatTimecode(position.timeSeconds)}
       </div>
-    </Card>,
+    </div>,
     document.body
   );
 }
