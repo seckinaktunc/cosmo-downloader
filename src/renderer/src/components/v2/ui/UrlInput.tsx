@@ -67,7 +67,7 @@ function UrlInput({
           data-slot="url-input-display"
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-0 flex items-center px-4 pr-1.5 text-foreground/50',
+            'pointer-events-none absolute inset-0 flex items-center px-4 pr-1.5 text-muted-foreground',
             className
           )}
         >

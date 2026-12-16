@@ -71,7 +71,6 @@
   --secondary: oklch(0.782 0.172 67.583);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
@@ -108,7 +107,6 @@
   --secondary: oklch(0.782 0.172 67.583);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
@@ -130,10 +128,14 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+:root,
+.dark {
+  --muted-foreground: color-mix(in oklab, var(--foreground) 50%, transparent);
+}
+
 @layer base {
   * {
-    @apply border-border outline-ring/50;
-    user-select: none;
+    @apply border-border outline-ring/50 select-none;
   }
   body {
     @apply bg-background/90 bg-radial-[at_100%_100%] from-white/10 to-transparent to-75% font-sans text-foreground;

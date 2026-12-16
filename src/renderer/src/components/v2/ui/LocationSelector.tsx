@@ -24,7 +24,7 @@ function FolderPath({ path }: { path: string }): React.JSX.Element {
   if (!folderStart) return <span className="truncate text-foreground">{path}</span>;
 
   return (
-    <span dir="ltr" className="flex min-w-0 text-foreground/50">
+    <span dir="ltr" className="flex min-w-0 text-muted-foreground">
       <span className="shrink-0">{root}</span>
       <span className="flex min-w-0">
         <span className="truncate">{directory.slice(root.length, split)}</span>
@@ -134,7 +134,7 @@ export function LocationSelector(): React.JSX.Element {
         {parts?.leadingPath ? (
           <FolderPath path={parts.leadingPath} />
         ) : (
-          <span className="truncate text-foreground/50">{t('exportSettings.noSavePath')}</span>
+          <span className="truncate text-muted-foreground">{t('exportSettings.noSavePath')}</span>
         )}
       </Button>
       <div className="flex min-w-0 items-center bg-transparent bg-clip-padding has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring/50">

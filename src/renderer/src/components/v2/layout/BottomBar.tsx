@@ -63,7 +63,7 @@ export default function BottomBar(): React.JSX.Element {
                   />
                 )}
               </span>
-              <span className="max-w-full truncate text-foreground/50 text-sm">
+              <span className="max-w-full truncate text-muted-foreground text-sm">
                 {summaryMetadata?.uploader}
               </span>
             </div>
