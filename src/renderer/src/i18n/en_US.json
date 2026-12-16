@@ -245,7 +245,12 @@
     "fetching": "Fetching...",
     "emptyTitle": "Paste a video link",
     "emptySubtitle": "Or select one from history or queue",
-    "unknownUploader": "Unknown uploader"
+    "unknownUploader": "Unknown uploader",
+    "format": "Format",
+    "fileSize": "File size",
+    "downloadedAt": "Downloaded at",
+    "fetchedAt": "Fetched at",
+    "fetchAttemptedAt": "Fetch attempted at"
   },
   "thumbnail": {
     "download": "Download thumbnail",

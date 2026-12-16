@@ -1,4 +1,4 @@
-import { formatPercent, formatTransferDetail } from '@renderer/lib/formatters';
+import { formatPercent } from '@renderer/lib/formatters';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { useMediaSelection, type MediaSelection } from '@renderer/v2/useMediaSelection';
 import { useTranslation } from 'react-i18next';
@@ -24,10 +24,6 @@ function QueueRow({
   const progress = useQueueStore((state) => state.progressById[item.id]) ?? item.progress;
   const percent = running && formatPercent(progress?.percentage);
   const retry = item.status === 'failed' || item.status === 'cancelled' || item.status === 'paused';
-  const { outputFormat, resolution } = item.exportSettings;
-  const format = [outputFormat.toUpperCase(), resolution !== 'auto' && `${resolution}p`]
-    .filter(Boolean)
-    .join(' · ');
   return (
     <MediaRow
       item={item}
@@ -37,8 +33,8 @@ function QueueRow({
       status={
         percent ? t('queue.status.activePercent', { percent }) : t(`queue.status.${item.status}`)
       }
-      detail={running ? formatTransferDetail(progress) || format : format}
-      progress={progress?.percentage}
+      running={running}
+      progress={progress}
       onRemove={() =>
         running ? useQueueStore.getState().skipActive() : useQueueStore.getState().remove(item.id)
       }

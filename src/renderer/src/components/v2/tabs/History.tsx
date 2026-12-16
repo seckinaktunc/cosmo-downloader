@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getHistoryQueueAction } from '@renderer/lib/historyEntryActions';
+import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useHistoryStore } from '@renderer/stores/historyStore';
+import { useQueueStore } from '@renderer/stores/queueStore';
 import { historyRows } from '@renderer/v2/mediaTabs';
 import { useMediaSelection } from '@renderer/v2/useMediaSelection';
 import { Button } from '../ui/Button';
@@ -9,8 +11,12 @@ import { Icon } from '../ui/Icon';
 import { MediaList, MediaRow } from '../ui/MediaList';
 
 export function History(): React.JSX.Element {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const history = useHistoryStore();
+  const activeId = useQueueStore((state) => state.activeItemId);
+  const downloading = useDownloadStore(
+    (state) => state.stage === 'downloading' || state.stage === 'processing'
+  );
   const selection = useMediaSelection('history', history.entries);
   const { markOpened, loadedCount, totalCount, loadMore, isLoadingMore, error } = history;
   const more = useRef<HTMLDivElement>(null);
@@ -21,10 +27,6 @@ export function History(): React.JSX.Element {
     selection.activeId,
     selection.selectedIds
   );
-  const date = new Intl.DateTimeFormat(i18n.language.replace('_', '-'), {
-    dateStyle: 'medium',
-    timeStyle: 'short'
-  });
 
   useEffect(markOpened, [markOpened]);
 
@@ -54,14 +56,16 @@ export function History(): React.JSX.Element {
       {entries.map((entry) => {
         const action = getHistoryQueueAction(entry.status);
         const label = action === 'download' ? t('queue.add') : t('history.actions.requeue');
-        const timestamp = Date.parse(entry.createdAt);
+        const running =
+          entry.status === 'started' &&
+          (entry.queueItemId ? entry.queueItemId === activeId : downloading);
         return (
           <div key={entry.id} role="listitem">
             <MediaRow
               item={entry}
               selection={selection}
               status={t(`history.status.${entry.status}`)}
-              detail={Number.isFinite(timestamp) ? date.format(timestamp) : ''}
+              running={running}
               onRemove={() => history.remove(entry.id)}
             >
               {entry.outputPath && (

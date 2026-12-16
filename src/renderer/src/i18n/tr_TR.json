@@ -245,7 +245,12 @@
     "fetching": "Yükleniyor...",
     "emptyTitle": "Bir video linki yapıştır",
     "emptySubtitle": "Ya da geçmişten veya kuyruktan seç",
-    "unknownUploader": "Bilinmeyen yükleyici"
+    "unknownUploader": "Bilinmeyen yükleyici",
+    "format": "Format",
+    "fileSize": "Dosya boyutu",
+    "downloadedAt": "İndirme tarihi",
+    "fetchedAt": "Bilgilerin alınma tarihi",
+    "fetchAttemptedAt": "Bilgi alma denemesi"
   },
   "thumbnail": {
     "download": "Küçük resmi indir",
