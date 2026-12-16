@@ -1,7 +1,8 @@
-import { Badge } from '@renderer/components/v2/ui/Badge';
 import DownloadButton from '@renderer/components/v2/ui/DownloadButton';
+import { MediaLink } from '@renderer/components/v2/ui/MediaLink';
 import { Progress } from '@renderer/components/v2/ui/Progress';
 import { Thumbnail } from '@renderer/components/v2/ui/Thumbnail';
+import { getSourceUrl } from '@renderer/lib/utils';
 import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { useMediaOverview } from '@renderer/v2/mediaTabs';
@@ -33,9 +34,7 @@ function DownloadProgress(): React.JSX.Element {
 export default function BottomBar(): React.JSX.Element {
   const { t } = useTranslation();
   const { open, setOpen } = useMediaOverview();
-  const media = useSummaryMedia();
-  const { metadata: summaryMetadata } = media;
-  const showStatus = media.source === 'history' || (media.source === 'queue' && !media.active);
+  const { metadata: summaryMetadata } = useSummaryMedia();
 
   return (
     <div className="flex flex-col gap-2 p-2">
@@ -54,18 +53,18 @@ export default function BottomBar(): React.JSX.Element {
         <div className="grid grid-rows-[1fr_auto] h-full min-w-0 flex-1 gap-2">
           <div className="flex min-w-0 items-center justify-between gap-3">
             <div className="flex min-w-0 flex-col items-start justify-center ps-1">
-              <span className="flex max-w-full items-center gap-2 font-semibold mt-2">
-                <span className="truncate">{summaryMetadata?.title}</span>
-                {showStatus && (
-                  <Badge
-                    variant="outline"
-                    label={t(`${media.source}.status.${media.item.status}`)}
-                  />
-                )}
-              </span>
-              <span className="max-w-full truncate text-muted-foreground text-sm">
+              <MediaLink
+                href={summaryMetadata ? getSourceUrl(summaryMetadata) : undefined}
+                className="mt-2 max-w-full truncate font-semibold"
+              >
+                {summaryMetadata?.title}
+              </MediaLink>
+              <MediaLink
+                href={summaryMetadata?.uploaderUrl}
+                className="max-w-full truncate text-muted-foreground text-sm"
+              >
                 {summaryMetadata?.uploader}
-              </span>
+              </MediaLink>
             </div>
             <DownloadButton />
           </div>

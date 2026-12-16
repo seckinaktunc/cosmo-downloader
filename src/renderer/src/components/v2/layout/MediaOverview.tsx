@@ -2,7 +2,7 @@ import { Fragment, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { renderFormattedDescription } from '@renderer/lib/descriptionFormatter';
 import { readValidClipboardUrl } from '@renderer/lib/urlInput';
-import { getSourceUrl } from '@renderer/lib/utils';
+import { cn, getSourceUrl } from '@renderer/lib/utils';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { useVideoStore } from '@renderer/stores/videoStore';
 import { useMediaOverview } from '@renderer/v2/mediaTabs';
@@ -13,6 +13,7 @@ import type { VideoMetadata } from '../../../../../shared/types';
 import { Button } from '../ui/Button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../ui/Empty';
 import { Icon } from '../ui/Icon';
+import { MediaLink } from '../ui/MediaLink';
 import { OverviewQueueAction } from './OverviewQueueAction';
 import { OverviewThumbnail } from './OverviewThumbnail';
 
@@ -75,38 +76,32 @@ export function MediaOverview(): React.JSX.Element {
   );
 }
 
-function webLink(url?: string): string | undefined {
-  return url && /^https?:\/\//i.test(url) ? url : undefined;
-}
-
 function MediaDetails({ metadata }: { metadata: VideoMetadata }): React.JSX.Element {
   const { t } = useTranslation();
   return (
     <>
       <OverviewThumbnail metadata={metadata} />
-      <div className="flex min-w-0 shrink-0 flex-col gap-1 p-3">
-        <a
-          href={webLink(getSourceUrl(metadata))}
-          target="_blank"
-          rel="noreferrer"
-          className="line-clamp-2 font-semibold wrap-anywhere underline-offset-2 select-text [&[href]]:hover:underline"
+      <div
+        className={cn(
+          'relative flex min-w-0 shrink-0 flex-col gap-1 p-3',
+          metadata.description && 'border-b'
+        )}
+      >
+        <MediaLink
+          href={getSourceUrl(metadata)}
+          className="line-clamp-2 font-semibold wrap-anywhere"
         >
           {metadata.title}
-        </a>
-        <a
-          href={webLink(metadata.uploaderUrl)}
-          target="_blank"
-          rel="noreferrer"
-          className="truncate text-xs text-muted-foreground underline-offset-2 select-text [&[href]]:hover:underline"
-        >
+        </MediaLink>
+        <MediaLink href={metadata.uploaderUrl} className="truncate text-xs text-muted-foreground">
           {metadata.uploader ?? t('metadata.unknownUploader')}
-        </a>
+        </MediaLink>
       </div>
-      <div className="scroll-fade-y min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 leading-relaxed wrap-anywhere [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin] **:select-text [&_a]:text-foreground [&_p]:text-muted-foreground">
-        {metadata.description && (
-          <div className="border-t py-3">{renderFormattedDescription(metadata.description)}</div>
-        )}
-      </div>
+      {metadata.description && (
+        <div className="scroll-fade-y min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 leading-relaxed wrap-anywhere [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin] **:select-text [&_a]:text-foreground [&_p]:text-muted-foreground">
+          {renderFormattedDescription(metadata.description)}
+        </div>
+      )}
     </>
   );
 }
@@ -155,7 +150,7 @@ function EmptyOverview(): React.JSX.Element {
         </EmptyHeader>
       </Empty>
       {!loading && (
-        <div className="flex w-full shrink-0 p-2">
+        <div className="flex w-full shrink-0 p-3">
           <Button
             type="button"
             variant="secondary"
