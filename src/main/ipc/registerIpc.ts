@@ -55,6 +55,7 @@ import {
 import { ScrubPreviewService } from '../services/scrubPreviewService';
 import { fail, ok } from '../utils/ipcResult';
 import { CompactWindowController } from '../windows/compactWindowController';
+import { applyWindowMinimumHeight } from '../windows/windowHeight';
 
 function getOpenablePath(targetPath: string): string | null {
   if (existsSync(targetPath) && statSync(targetPath).isDirectory()) {
@@ -466,25 +467,8 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
       return fail('NOT_FOUND', 'Window not found.');
     }
 
-    if (compactWindows.get(window)?.enabled) return ok(null);
-
-    const [currentWidth, currentHeight] = window.getSize();
-    // V2 measures the client area. Electron's minimum applies to the outer window.
-    const frameHeight = fitWindowToMinimumHeight ? currentHeight - window.getContentSize()[1] : 0;
-    const normalizedHeight = Math.max(1, Math.round(height) + frameHeight);
-    const [currentMinWidth, currentMinHeight] = window.getMinimumSize();
-    if (currentMinHeight !== normalizedHeight) {
-      window.setMinimumSize(currentMinWidth, normalizedHeight);
-    }
-
-    const shouldResize = fitWindowToMinimumHeight
-      ? currentHeight !== normalizedHeight
-      : currentHeight < normalizedHeight;
-    if (shouldResize && !window.isMaximized() && !window.isFullScreen()) {
-      window.setSize(currentWidth, normalizedHeight);
-    }
-
-    return ok(null);
+    if (compactWindows.get(window)?.enabled) return ok(false);
+    return ok(applyWindowMinimumHeight(window, height, fitWindowToMinimumHeight));
   });
 
   ipcMain.handle(IPC_CHANNELS.window.setCompactMode, (event, request: CompactModeRequest) => {

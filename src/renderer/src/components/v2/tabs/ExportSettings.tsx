@@ -136,20 +136,27 @@ export function ExportSettings(): React.JSX.Element {
     const viewport = content?.closest('[role="tabpanel"]');
     if (!content || !viewport) return;
 
-    let lastHeight = 0;
+    // Measure the rows without the extra space above the location selector in taller windows.
+    const rows = Array.from(content.children);
+    let lastAppliedHeight = 0;
     const observer = new ResizeObserver(() => {
-      const contentHeight = content.getBoundingClientRect().height;
+      const contentHeight = rows.reduce(
+        (height, row) => height + row.getBoundingClientRect().height,
+        0
+      );
       const viewportHeight = viewport.getBoundingClientRect().height;
       if (!contentHeight || !viewportHeight) return;
 
       // Keep the space outside the tab and use the settings' natural height inside it.
       const minHeight = Math.ceil(window.innerHeight - viewportHeight + contentHeight);
-      if (minHeight === lastHeight) return;
-      lastHeight = minHeight;
-      void window.cosmo.window.setMinimumHeight(minHeight);
+      if (minHeight === lastAppliedHeight) return;
+      // Retry measurements skipped during fullscreen or maximize when the viewport restores.
+      void window.cosmo.window.setMinimumHeight(minHeight).then((result) => {
+        if (result.ok && result.data) lastAppliedHeight = minHeight;
+      });
     });
 
-    observer.observe(content, { box: 'border-box' });
+    for (const row of rows) observer.observe(row, { box: 'border-box' });
     observer.observe(viewport, { box: 'border-box' });
     return () => observer.disconnect();
   }, []);
