@@ -1,24 +1,23 @@
 import { formatPercent, formatTransferDetail } from '@renderer/lib/formatters';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { useMediaSelection, type MediaSelection } from '@renderer/v2/useMediaSelection';
-import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { movePendingItems } from '../../../../../shared/queueModel';
 import type { QueueItem } from '../../../../../shared/types';
 import { Button } from '../ui/Button';
 import { MediaList, MediaRow } from '../ui/MediaList';
-import { Sortable } from '../ui/Sortable';
+import { Sortable, type SortableRow } from '../ui/Sortable';
 
 function QueueRow({
   item,
   selection,
   index,
-  handle
+  sortable
 }: {
   item: QueueItem;
   selection: MediaSelection;
   index: number;
-  handle: ReactNode;
+  sortable: SortableRow;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const running = item.status === 'active';
@@ -34,7 +33,7 @@ function QueueRow({
       item={item}
       selection={selection}
       position={index + 1}
-      handle={handle}
+      sortable={sortable}
       status={
         percent ? t('queue.status.activePercent', { percent }) : t(`queue.status.${item.status}`)
       }
@@ -59,7 +58,6 @@ function QueueRow({
 }
 
 export function Queue(): React.JSX.Element {
-  const { t } = useTranslation();
   const items = useQueueStore((state) => state.items);
   const error = useQueueStore((state) => state.error);
   const clear = useQueueStore((state) => state.clear);
@@ -80,12 +78,11 @@ export function Queue(): React.JSX.Element {
         items={items}
         selectedIds={selection.selectedIds}
         canMove={(item) => item.status === 'pending'}
-        handleLabel={(item) => t('queue.actions.reorder', { title: item.metadata.title })}
         previewMove={movePendingItems}
         onMove={moveMany}
       >
-        {(item, index, handle) => (
-          <QueueRow item={item} index={index} handle={handle} selection={selection} />
+        {(item, index, sortable) => (
+          <QueueRow item={item} index={index} sortable={sortable} selection={selection} />
         )}
       </Sortable>
     </MediaList>

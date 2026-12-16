@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   closestCenter,
@@ -17,19 +17,23 @@ import {
   type SortingStrategy
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Button } from './Button';
-import { Icon } from './Icon';
 
 const vertical: Modifier = ({ transform }) => ({ ...transform, x: 0 });
 
-type SortableItemProps = {
-  id: string;
-  label: string;
-  moving: boolean;
-  children: (handle: ReactNode) => ReactNode;
+type Activator = ComponentPropsWithRef<'button'>;
+
+export type SortableRow = {
+  activator?: Activator;
+  isSorting: boolean;
 };
 
-function SortableItem({ id, label, moving, children }: SortableItemProps): React.JSX.Element {
+type SortableItemProps = {
+  id: string;
+  moving: boolean;
+  children: (activator: Activator) => ReactNode;
+};
+
+function SortableItem({ id, moving, children }: SortableItemProps): React.JSX.Element {
   const { setNodeRef, setActivatorNodeRef, attributes, listeners, transform, transition } =
     useSortable({ id });
   return (
@@ -41,19 +45,7 @@ function SortableItem({ id, label, moving, children }: SortableItemProps): React
       className={moving ? 'opacity-25' : undefined}
       style={{ transform: CSS.Translate.toString(transform), transition }}
     >
-      {children(
-        <Button
-          {...attributes}
-          {...listeners}
-          ref={setActivatorNodeRef}
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          icon="grip"
-          aria-label={label}
-          className="h-full w-5 cursor-grab touch-none text-muted-foreground hover:bg-foreground/10 active:cursor-grabbing [&_svg]:size-4"
-        />
-      )}
+      {children({ ...attributes, ...listeners, ref: setActivatorNodeRef })}
     </div>
   );
 }
@@ -62,10 +54,9 @@ type SortableProps<T> = {
   items: T[];
   selectedIds: Set<string>;
   canMove: (item: T) => boolean;
-  handleLabel: (item: T) => string;
   previewMove: (items: T[], ids: string[], target: number) => T[] | null;
   onMove: (ids: string[], target: number) => Promise<void>;
-  children: (item: T, index: number, handle: ReactNode) => ReactNode;
+  children: (item: T, index: number, sortable: SortableRow) => ReactNode;
 };
 
 type Drag = { id: string; ids: string[]; over: string };
@@ -74,7 +65,6 @@ export function Sortable<T extends { id: string }>({
   items,
   selectedIds,
   canMove,
-  handleLabel,
   previewMove,
   onMove,
   children
@@ -82,7 +72,11 @@ export function Sortable<T extends { id: string }>({
   const [drag, setDrag] = useState<Drag | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      // Leave Enter available for selecting a row.
+      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter', 'Tab'] }
+    })
   );
   const movable = items.filter(canMove).map((item) => item.id);
   const activeIndex = items.findIndex((item) => item.id === drag?.id);
@@ -126,17 +120,14 @@ export function Sortable<T extends { id: string }>({
       <SortableContext items={movable} strategy={strategy}>
         {items.map((item, index) =>
           canMove(item) && movable.length > 1 ? (
-            <SortableItem
-              key={item.id}
-              id={item.id}
-              label={handleLabel(item)}
-              moving={!!drag?.ids.includes(item.id)}
-            >
-              {(handle) => children(item, rowNumbers.get(item.id) ?? index, handle)}
+            <SortableItem key={item.id} id={item.id} moving={!!drag?.ids.includes(item.id)}>
+              {(activator) =>
+                children(item, rowNumbers.get(item.id) ?? index, { activator, isSorting: !!drag })
+              }
             </SortableItem>
           ) : (
             <div key={item.id} role="listitem">
-              {children(item, index, <span className="w-5 shrink-0" />)}
+              {children(item, index, { isSorting: !!drag })}
             </div>
           )
         )}
@@ -144,15 +135,10 @@ export function Sortable<T extends { id: string }>({
       {createPortal(
         <DragOverlay className="pointer-events-none">
           {drag && activeIndex >= 0 && (
-            <div
-              inert
-              className="relative rounded-md bg-popover text-sm shadow-xl ring-1 ring-border"
-            >
-              {children(
-                items[activeIndex],
-                rowNumbers.get(drag.id) ?? activeIndex,
-                <Icon name="grip" className="w-5 shrink-0" />
-              )}
+            <div inert className="relative bg-popover text-sm shadow-xl ring-1 ring-border">
+              {children(items[activeIndex], rowNumbers.get(drag.id) ?? activeIndex, {
+                isSorting: true
+              })}
               {drag.ids.length > 1 && (
                 <span className="absolute end-1 top-1 rounded-md bg-foreground px-2 text-xs text-background">
                   {drag.ids.length}

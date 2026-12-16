@@ -8,7 +8,8 @@ import { Empty, EmptyMedia, EmptyTitle } from './Empty';
 import { Icon } from './Icon';
 import { MediaActions } from './MediaActions';
 import { Progress } from './Progress';
-import { Thumbnail } from '@renderer/components/v2/ui/Thumbnail';
+import type { SortableRow } from './Sortable';
+import { Thumbnail } from './Thumbnail';
 
 type MediaListProps = {
   selection: MediaSelection;
@@ -106,7 +107,7 @@ type MediaRowProps = {
   selection: MediaSelection;
   status: string;
   detail: string;
-  handle?: ReactNode;
+  sortable?: SortableRow;
   position?: number;
   progress?: number;
   children?: ReactNode;
@@ -118,7 +119,7 @@ export function MediaRow({
   selection,
   status,
   detail,
-  handle,
+  sortable,
   position,
   progress,
   children,
@@ -128,6 +129,8 @@ export function MediaRow({
   const description = useId();
   const current = selection.activeId === item.id;
   const selected = selection.selectedIds.has(item.id);
+  const activator = sortable?.activator;
+  const sorting = sortable?.isSorting;
   const running = item.status === 'active';
   const failed = item.status === 'failed' || item.status === 'fetch_failed';
   const remove = t(running ? 'queue.actions.skip' : 'queue.actions.remove');
@@ -135,27 +138,29 @@ export function MediaRow({
   return (
     <div
       className={cn(
-        'group/row relative flex h-[76px] min-w-0 items-center gap-2 rounded-md p-2 transition-colors',
-        selection.tab === 'queue' && 'ps-0 gap-1.5',
+        'group/row relative flex h-[76px] min-w-0 items-center gap-2 p-2 transition-colors',
         current || selected ? 'bg-foreground/10' : 'hover:bg-foreground/5',
         selected && 'ring-1 ring-inset ring-primary/60'
       )}
     >
       <button
+        {...activator}
         type="button"
         aria-current={current}
         aria-pressed={selected || current}
         aria-label={item.metadata.title}
         title={item.error || item.metadata.title}
-        aria-describedby={description}
-        className="absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        aria-describedby={[description, activator?.['aria-describedby']].filter(Boolean).join(' ')}
+        className={cn(
+          'absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+          activator ? 'cursor-grab touch-none active:cursor-grabbing' : 'cursor-pointer'
+        )}
         onClick={(event) => selection.activate(event, item.id)}
       />
-      {handle}
       <div className="pointer-events-none relative shrink-0">
         <Thumbnail src={item.metadata.thumbnail} duration={item.metadata.duration} size="sm" />
-        {children && (
-          <div className="absolute inset-0 hidden items-center justify-center rounded-md bg-black/70 text-white empty:hidden! group-hover/row:flex group-focus-within/row:flex [&_button]:pointer-events-auto">
+        {children && !sorting && (
+          <div className="absolute inset-0 hidden items-center justify-center rounded-md bg-black/70 text-white empty:hidden! group-hover/row:flex group-has-[:focus-visible]/row:flex [&_button]:pointer-events-auto">
             {children}
           </div>
         )}
@@ -188,7 +193,7 @@ export function MediaRow({
         {running && <Progress value={progress} shimmer className="h-1" aria-label={status} />}
       </div>
       {position && (
-        <span className="pointer-events-none absolute end-2 top-2 text-xs tabular-nums text-muted-foreground group-hover/row:hidden group-focus-within/row:hidden">
+        <span className="pointer-events-none absolute end-2 top-2 text-xs tabular-nums text-muted-foreground group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
           #{position}
         </span>
       )}
@@ -197,7 +202,7 @@ export function MediaRow({
         variant="ghost"
         size="icon-xs"
         icon="close"
-        className="pointer-events-none absolute end-1 top-1 text-muted-foreground opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100"
+        className="pointer-events-none absolute end-1 top-1 text-muted-foreground opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100"
         tooltip={remove}
         aria-label={remove}
         onClick={() => void onRemove()}
