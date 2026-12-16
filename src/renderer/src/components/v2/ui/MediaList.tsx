@@ -6,6 +6,7 @@ import type { DownloadHistoryEntry, QueueItem } from '../../../../../shared/type
 import { Button } from './Button';
 import { Empty, EmptyMedia, EmptyTitle } from './Empty';
 import { Icon } from './Icon';
+import { MediaActions } from './MediaActions';
 import { Progress } from './Progress';
 import { Thumbnail } from '@renderer/components/v2/ui/Thumbnail';
 
@@ -36,6 +37,7 @@ export function MediaList({
   const list = useRef<HTMLDivElement>(null);
   const { tab, activeId, selectedIds, clear } = selection;
   const count = selectedIds.size;
+  const hasActions = canClear || !!controls;
 
   useEffect(() => {
     if (activeId) {
@@ -49,7 +51,7 @@ export function MediaList({
         ref={list}
         role="list"
         aria-label={t(`${tab}.title`)}
-        className="scroll-fade-y min-h-0 flex-1 divide-y overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]"
+        className="scroll-fade-y min-h-0 flex-1 divide-y overflow-x-hidden overflow-y-auto overscroll-contain inert:opacity-0 motion-safe:transition-opacity [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]"
         onClick={(event) => {
           if (event.target === event.currentTarget) clear();
         }}
@@ -70,24 +72,30 @@ export function MediaList({
         )}
       </div>
       {error && (
-        <p role="alert" className="line-clamp-2 px-3 pb-2 text-xs text-destructive">
+        <p
+          role="alert"
+          className={cn(
+            'line-clamp-2 shrink-0 px-3 pb-2 text-xs text-destructive inert:opacity-0 motion-safe:transition-opacity',
+            hasActions && 'mb-16'
+          )}
+        >
           {error}
         </p>
       )}
-      {(canClear || controls) && (
-        <div className="absolute bottom-0 flex items-center w-full p-2">
+      {hasActions && (
+        <MediaActions>
           {canClear && (
             <Button
               type="button"
               variant={count ? 'destructive' : 'secondary'}
-              className={cn('min-w-0 flex-1 w-full', !count && 'text-muted-foreground')}
+              className={count ? undefined : 'bg-foreground/5 text-muted-foreground'}
               icon="trash"
               label={count ? t('actions.deleteCount', { count }) : t('actions.clear')}
               onClick={() => void (count ? onDelete([...selectedIds]) : onClear())}
             />
           )}
           {controls}
-        </div>
+        </MediaActions>
       )}
     </section>
   );

@@ -167,6 +167,66 @@ select {
   mix-blend-mode: plus-lighter;
 }
 
+/* Cover the 40px action and both 12px insets. Keep shadcn's scroll-driven fade at each end. */
+.scroll-fade-y:has(+ [data-slot='media-actions']) {
+  --scroll-fade-b-size: calc(var(--spacing) * 16);
+  --scroll-fade-mask: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--scroll-fade-t),
+    black calc(75% - var(--scroll-fade-b)),
+    rgb(0 0 0 / 20%)
+  );
+  padding-bottom: var(--scroll-fade-b-size);
+  scroll-padding-bottom: var(--scroll-fade-b-size);
+}
+
+/* Electron drops the button's backdrop blur when an ancestor fades or uses a 3D transform.
+   Scale the panel in 2D and fade the content and button surface independently. */
+[data-slot='media-actions']::before {
+  content: '';
+  @apply pointer-events-none absolute inset-0 rounded-md backdrop-blur-2xl backdrop-brightness-75 motion-safe:transition-[backdrop-filter];
+}
+
+[inert] [data-slot='media-actions']::before {
+  backdrop-filter: none;
+}
+
+@keyframes overview-in {
+  from {
+    transform: scale(0.9);
+    background-color: transparent;
+    border-color: transparent;
+  }
+}
+
+@keyframes overview-out {
+  to {
+    transform: scale(0.9);
+    background-color: transparent;
+    border-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #media-overview[data-state='open'] {
+    animation: overview-in 200ms var(--ease-out);
+  }
+
+  #media-overview[data-state='closed'] {
+    animation: overview-out 200ms var(--ease-out);
+  }
+
+  #media-overview > section > :not([data-slot='media-actions']),
+  #media-overview [data-slot='media-actions'] > div {
+    @apply transition-opacity duration-200 ease-out starting:opacity-0 inert:opacity-0;
+  }
+
+  #media-overview [data-slot='media-actions']::before {
+    @apply duration-200 ease-out starting:backdrop-filter-none;
+  }
+}
+
 [data-radix-popper-content-wrapper]:has(> [data-slot='combobox-content'][data-state='closed']) {
   pointer-events: none;
 }

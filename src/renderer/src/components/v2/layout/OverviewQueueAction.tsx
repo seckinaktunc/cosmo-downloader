@@ -8,6 +8,7 @@ import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { useUiStore } from '@renderer/stores/uiStore';
 import type { DownloadHistoryEntry, VideoMetadata } from '../../../../../shared/types';
 import { Button } from '../ui/Button';
+import { MediaActions } from '../ui/MediaActions';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
 
 type OverviewQueueActionProps = {
@@ -66,7 +67,7 @@ export function OverviewQueueAction({
     <Button
       type="button"
       variant="secondary"
-      className="min-w-0 flex-1 w-full text-muted-foreground"
+      className="bg-foreground/5 text-muted-foreground"
       icon={added ? 'check' : 'add'}
       label={added ? t('mediaSearch.queued') : label}
       loading={pending}
@@ -76,13 +77,16 @@ export function OverviewQueueAction({
   );
 
   return (
-    <div className="shrink-0 p-2">
+    <>
       {error && (
-        <p role="alert" className="line-clamp-2 pb-2 text-xs text-destructive">
+        <p
+          role="alert"
+          className="mt-auto mb-16 line-clamp-2 shrink-0 px-3 text-xs text-destructive"
+        >
           {error}
         </p>
       )}
-      <div className="flex w-full">
+      <MediaActions>
         {duplicate ? (
           <Popover open={confirm} onOpenChange={setConfirm}>
             <PopoverTrigger asChild>{button}</PopoverTrigger>
@@ -114,7 +118,7 @@ export function OverviewQueueAction({
         ) : (
           button
         )}
-      </div>
-    </div>
+      </MediaActions>
+    </>
   );
 }
