@@ -443,6 +443,7 @@ export type RecordFetchHistoryRequest = {
 export type ChooseOutputPathRequest = {
   title: string;
   outputFormat: OutputFormat;
+  directoryOnly?: boolean;
   currentPath?: string;
   defaultDirectory?: string;
 };
