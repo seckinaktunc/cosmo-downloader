@@ -135,7 +135,7 @@ function CheckboxRow<K extends string>({
   choices: Record<K, string>;
   values: Record<K, boolean>;
   disabled?: boolean;
-  onChange: (values: Record<K, boolean>) => void;
+  onChange: (key: K, value: boolean) => void;
 }): React.JSX.Element {
   return (
     <PreferenceRow role="group" aria-label={label}>
@@ -147,7 +147,7 @@ function CheckboxRow<K extends string>({
               className="cursor-pointer"
               checked={values[key]}
               disabled={disabled}
-              onCheckedChange={(value) => onChange({ ...values, [key]: value === true })}
+              onCheckedChange={(value) => onChange(key, value === true)}
             />
             {choices[key]}
           </Label>
@@ -246,7 +246,7 @@ export function Preferences(): React.JSX.Element {
             choices={{ completed: t('history.status.completed'), failed, cancelled }}
             values={settings.notifyWhen ?? { completed: true, failed: true, cancelled: false }}
             disabled={settings.desktopNotifications === false}
-            onChange={(notifyWhen) => void update({ notifyWhen })}
+            onChange={(key, value) => void update({ notifyWhen: { [key]: value } })}
           />
           <PreferenceSwitch name="taskbarProgress" />
         </Section>
@@ -282,7 +282,7 @@ export function Preferences(): React.JSX.Element {
               cancelled
             }}
             values={settings.historyVisibility ?? DEFAULT_HISTORY_VISIBILITY}
-            onChange={(historyVisibility) => void update({ historyVisibility })}
+            onChange={(key, value) => void update({ historyVisibility: { [key]: value } })}
           />
           <HistoryControls />
           <PreferenceSelect

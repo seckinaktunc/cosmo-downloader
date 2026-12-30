@@ -93,6 +93,8 @@ export function MediaOverview(): React.JSX.Element {
               <MediaDetails metadata={track.metadata} />
               <OverviewQueueAction
                 metadata={track.metadata}
+                exportSettings={exportSettings}
+                track={{ playlist: media.metadata, index: track.index }}
                 addTrack={() => {
                   if (media.metadata)
                     usePlaylistQueue
@@ -110,6 +112,7 @@ export function MediaOverview(): React.JSX.Element {
           <MediaDetails metadata={media.metadata} />
           <OverviewQueueAction
             metadata={media.metadata}
+            exportSettings={exportSettings}
             entry={media.source === 'history' ? media.item : undefined}
             queueItem={media.source === 'queue' ? media.item : undefined}
           />

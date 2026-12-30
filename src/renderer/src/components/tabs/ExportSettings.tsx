@@ -178,12 +178,26 @@ export function ExportSettings(): React.JSX.Element {
     return () => observer.disconnect();
   }, []);
 
+  // A failed automatic save rolls back to the same unnormalized values. Do
+  // not submit the same correction on every render of that selection.
+  const correction = useRef<{ target: typeof target; value: ExportSettingsValues } | null>(null);
   useEffect(() => {
-    if (controlsDisabled) return;
+    if (controlsDisabled) {
+      correction.current = null;
+      return;
+    }
     const next = normalizeExportSettings(exportSettings, metadata);
     const keys = Object.keys(next) as Array<keyof ExportSettingsValues>;
-    if (keys.some((key) => next[key] !== exportSettings[key])) void updateExportSettings(next);
-  }, [controlsDisabled, exportSettings, metadata, updateExportSettings]);
+    const prior = correction.current;
+    if (prior && prior.target === target && keys.every((key) => prior.value[key] === next[key])) {
+      return;
+    }
+    correction.current = null;
+    if (keys.some((key) => next[key] !== exportSettings[key])) {
+      correction.current = { target, value: next };
+      void updateExportSettings(next);
+    }
+  }, [controlsDisabled, exportSettings, metadata, target, updateExportSettings]);
 
   const formatOptions = OUTPUT_FORMATS.map((format) => ({
     value: format,

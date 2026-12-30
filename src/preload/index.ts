@@ -29,8 +29,6 @@ import type {
   HistoryListRequest,
   HistoryListResult,
   DownloadHistoryEntry,
-  DownloadProgress,
-  DownloadStartRequest,
   FetchMetadataRequest,
   FetchScrubPreviewFragmentRequest,
   FetchScrubPreviewFragmentResult,
@@ -111,11 +109,6 @@ export type CosmoApi = {
     clearCache: () => Promise<IpcResult<VideoCacheSummary>>;
     onFetchLifecycle: (listener: (event: MetadataFetchLifecycleEvent) => void) => Unsubscribe;
   };
-  download: {
-    start: (request: DownloadStartRequest) => Promise<IpcResult<DownloadProgress>>;
-    cancel: () => Promise<IpcResult<null>>;
-    onProgress: (listener: (progress: DownloadProgress) => void) => Unsubscribe;
-  };
   logs: {
     latest: () => Promise<IpcResult<MediaLogSource | null>>;
     read: (request: DownloadLogReadRequest) => Promise<IpcResult<DownloadLogReadResult>>;
@@ -155,7 +148,6 @@ export type CosmoApi = {
       request: HistoryExportSettingsUpdateRequest
     ) => Promise<IpcResult<DownloadHistoryEntry>>;
     requeue: (request: HistoryItemRequest) => Promise<IpcResult<QueueSnapshot>>;
-    startDownload: (request: HistoryItemRequest) => Promise<IpcResult<DownloadProgress>>;
     getFileSize: (request: HistoryItemRequest) => Promise<IpcResult<number | null>>;
     openOutput: (request: HistoryItemRequest) => Promise<IpcResult<null>>;
     openMedia: (request: HistoryItemRequest) => Promise<IpcResult<null>>;
@@ -256,11 +248,6 @@ const api: CosmoApi = {
     onFetchLifecycle: (listener) =>
       subscribe<MetadataFetchLifecycleEvent>(IPC_CHANNELS.video.fetchLifecycle, listener)
   },
-  download: {
-    start: (request) => invoke<DownloadProgress>(IPC_CHANNELS.download.start, request),
-    cancel: () => invoke<null>(IPC_CHANNELS.download.cancel),
-    onProgress: (listener) => subscribe<DownloadProgress>(IPC_CHANNELS.download.progress, listener)
-  },
   logs: {
     latest: () => invoke<MediaLogSource | null>(IPC_CHANNELS.logs.latest),
     read: (request) => invoke<DownloadLogReadResult>(IPC_CHANNELS.logs.read, request),
@@ -301,8 +288,6 @@ const api: CosmoApi = {
     updateExportSettings: (request) =>
       invoke<DownloadHistoryEntry>(IPC_CHANNELS.history.updateExportSettings, request),
     requeue: (request) => invoke<QueueSnapshot>(IPC_CHANNELS.history.requeue, request),
-    startDownload: (request) =>
-      invoke<DownloadProgress>(IPC_CHANNELS.history.startDownload, request),
     getFileSize: (request) => invoke<number | null>(IPC_CHANNELS.history.getFileSize, request),
     openOutput: (request) => invoke<null>(IPC_CHANNELS.history.openOutput, request),
     openMedia: (request) => invoke<null>(IPC_CHANNELS.history.openMedia, request),

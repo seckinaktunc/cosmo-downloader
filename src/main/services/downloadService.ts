@@ -1,4 +1,5 @@
-import { app, Notification, WebContents, webContents as allWebContents } from 'electron';
+import { broadcast } from '../ipc/broadcast';
+import { app, Notification, WebContents } from 'electron';
 import { ChildProcessWithoutNullStreams } from 'child_process';
 import { existsSync, mkdirSync } from 'fs';
 import { dirname, join, parse } from 'path';
@@ -28,6 +29,7 @@ import { fetchThumbnailImage } from './thumbnailService';
 import {
   createDownloadPlan,
   assertRequiredStreams,
+  assertPresetLimits,
   planProcessing,
   matchesContainer,
   type ProcessingPlan
@@ -42,8 +44,13 @@ import {
 import { createUniquePath, sanitizeFilename } from './filename';
 import { compactDownloadLogFile } from './logCompactionService';
 import { createLogWriter } from './logWriter';
-import { redactLog } from './diagnostics';
-import { assertSelectedCodecs, probeMediaFile } from './mediaProbe';
+import { processRows, redactLog } from './diagnostics';
+import {
+  assertProcessedDuration,
+  assertReadableTail,
+  assertSelectedCodecs,
+  probeMediaFile
+} from './mediaProbe';
 import { createYtdlpProgressParser, parseFfmpegProgressChunk } from './progressParser';
 import { killProcessTree, spawnProcess } from '../utils/process';
 
@@ -159,7 +166,7 @@ export class DownloadService {
   }
 
   async start(
-    webContents: WebContents,
+    _webContents: WebContents,
     request: DownloadStartRequest,
     options: DownloadStartOptions = {}
   ): Promise<IpcResult<DownloadProgress>> {
@@ -188,10 +195,6 @@ export class DownloadService {
     const emit = (progress: DownloadProgress): void => {
       const progressWithLogPath = progress.logPath ? progress : { ...progress, logPath };
       const decorated = options.decorateProgress?.(progressWithLogPath) ?? progressWithLogPath;
-      // QueueService publishes its own item-scoped progress delta.
-      if (queueItemId == null && !webContents.isDestroyed()) {
-        webContents.send(IPC_CHANNELS.download.progress, decorated);
-      }
       options.onProgress?.(decorated);
     };
     let finish!: () => void;
@@ -206,17 +209,10 @@ export class DownloadService {
       emit
     };
 
-    const sendLogEvent = (channel: string, payload: unknown): void => {
-      for (const contents of allWebContents.getAllWebContents()) {
-        if (!contents.isDestroyed()) {
-          contents.send(channel, payload);
-        }
-      }
-    };
     let writer: ReturnType<typeof createLogWriter> | undefined;
     try {
       mkdirSync(logDir, { recursive: true });
-      writer = createLogWriter(logPath, (append) => sendLogEvent(IPC_CHANNELS.logs.append, append));
+      writer = createLogWriter(logPath, (append) => broadcast(IPC_CHANNELS.logs.append, append));
     } catch {
       // A read-only profile should not prevent media export.
     }
@@ -255,6 +251,8 @@ export class DownloadService {
       const sourceProbe = await probeMediaFile(ffprobePath, sourceFile, signal);
       signal.throwIfAborted();
       assertRequiredStreams(request, sourceProbe);
+      await assertReadableTail(ffprobePath, sourceFile, sourceProbe, signal);
+      signal.throwIfAborted();
       const processing = planProcessing(request, sourceFile, sourceProbe, !!trimRange);
       let output = sourceFile;
       if (processing.strategy !== 'direct') {
@@ -268,6 +266,8 @@ export class DownloadService {
         signal.throwIfAborted();
         const processedProbe = await probeMediaFile(ffprobePath, output, signal);
         assertRequiredStreams(request, processedProbe, sourceProbe);
+        assertProcessedDuration(sourceProbe, processedProbe, trimRange);
+        assertPresetLimits(request.exportSettings, processedProbe);
         assertSelectedCodecs(request.exportSettings, processedProbe, 'processed output');
         if (!matchesContainer(output, processedProbe, request.exportSettings.outputFormat)) {
           throw new Error('FFmpeg produced an unexpected output container.');
@@ -322,7 +322,7 @@ export class DownloadService {
       try {
         await writer?.close();
         if (writer && (await compactDownloadLogFile(logPath)))
-          sendLogEvent(IPC_CHANNELS.logs.reset, logPath);
+          broadcast(IPC_CHANNELS.logs.reset, logPath);
       } catch {
         // Diagnostic failures must not replace a completed or cancelled download.
       } finally {
@@ -387,45 +387,36 @@ export class DownloadService {
       let stderrTail = '';
       const parseProgress = createYtdlpProgressParser();
       let finalizedPath: string | undefined;
-      const buffers = { stdout: '', stderr: '' };
-      const handleChunk = (channel: keyof typeof buffers, chunk: string): void => {
-        const lines = (buffers[channel] + chunk).split(/\r?\n/);
-        buffers[channel] = (lines.pop() ?? '').slice(-65536);
-
-        for (const line of lines) {
-          if (channel === 'stdout' && line.startsWith(OUTPUT_PREFIX)) {
-            finalizedPath = line.slice(OUTPUT_PREFIX.length);
-            continue;
-          }
-          if (channel === 'stdout' && !line.startsWith('cosmo-formats|'))
-            job.appendLog?.(line + '\n');
-          const parsed = parseProgress(line);
-          if (parsed) {
-            job.emit({
-              stage: 'downloading',
-              stageLabel: 'Downloading',
-              ...parsed
-            });
-          }
+      const handleRow = (line: string): void => {
+        if (!line.startsWith('cosmo-formats|')) job.appendLog?.(line + '\n');
+        const parsed = parseProgress(line);
+        if (parsed) {
+          job.emit({
+            stage: 'downloading',
+            stageLabel: 'Downloading',
+            ...parsed
+          });
         }
       };
-
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', (chunk: string) => {
-        handleChunk('stdout', chunk);
+      const stdout = processRows((line) => {
+        if (line.startsWith(OUTPUT_PREFIX)) finalizedPath = line.slice(OUTPUT_PREFIX.length);
+        else handleRow(line);
       });
-      child.stderr.on('data', (chunk: string) => {
-        job.appendLog?.(chunk);
-        stderrTail = (stderrTail + chunk).slice(-32768);
-        handleChunk('stderr', chunk);
+      const stderr = processRows((line) => {
+        // Redact before trimming. A retained suffix alone can lose its URL prefix.
+        stderrTail = (stderrTail + redactLog(line) + '\n').slice(-32768);
+        handleRow(line);
       });
+      child.stdout.setEncoding('utf8').on('data', stdout);
+      child.stderr.setEncoding('utf8').on('data', stderr);
       child.on('error', (error) => {
         job.children.delete(child);
         reject(error);
       });
       child.on('close', (exitCode) => {
         job.children.delete(child);
+        stdout();
+        stderr();
         if (job.cancelled) {
           reject(new Error('Download cancelled.'));
           return;
@@ -437,7 +428,6 @@ export class DownloadService {
         }
 
         try {
-          if (buffers.stdout) handleChunk('stdout', '\n');
           resolve(finalizedSource(job.tempDir, finalizedPath));
         } catch (error) {
           reject(error);
@@ -503,10 +493,15 @@ export class DownloadService {
       let stderrTail = '';
       let progressBuffer = '';
 
+      const stdout = processRows((line) => job.appendLog?.(line + '\n'));
+      const stderr = processRows((line) => {
+        stderrTail = (stderrTail + redactLog(line) + '\n').slice(-32768);
+        job.appendLog?.(line + '\n');
+      });
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
-        job.appendLog?.(chunk);
+        stdout(chunk);
         const parsed = parseFfmpegProgressChunk(progressBuffer, chunk, progressDurationSeconds);
         progressBuffer = parsed.buffer.slice(-65536);
         if (parsed.progress) {
@@ -524,13 +519,12 @@ export class DownloadService {
           });
         }
       });
-      child.stderr.on('data', (chunk: string) => {
-        job.appendLog?.(chunk);
-        stderrTail = (stderrTail + chunk).slice(-32768);
-      });
+      child.stderr.on('data', stderr);
       child.on('error', reject);
       child.on('close', (exitCode) => {
         job.children.delete(child);
+        stdout();
+        stderr();
         if (job.cancelled) {
           reject(new Error('Download cancelled.'));
           return;

@@ -67,6 +67,7 @@ function installCosmoMock(initialSettings = baseSettings): {
     cosmo: {
       settings: {
         get: vi.fn(async () => ok(state.currentSettings)),
+        getExportPreferences: vi.fn(async () => ok({ lastUsed: exportOptions(null), presets: [] })),
         update: updateMock,
         chooseOutputPath: vi.fn()
       },
@@ -165,7 +166,18 @@ describe('useSettingsStore reset', () => {
     window.cosmo.settings.reset = vi.fn(async () =>
       fail<ResetPreferencesResult>('Unable to reset preferences.')
     );
+    const actual = {
+      ...baseSettings,
+      interfaceLanguage: 'tr_TR',
+      recordHistory: false,
+      theme: 'light' as const
+    };
+    const library = { lastUsed: exportOptions({ outputFormat: 'mp3' }), presets: [] };
+    window.cosmo.settings.get = vi.fn(async () => ok(actual));
+    window.cosmo.settings.getExportPreferences = vi.fn(async () => ok(library));
     expect(await useSettingsStore.getState().resetPreferences()).toBe(false);
+    expect(useSettingsStore.getState().settings).toEqual(actual);
+    expect(useUiStore.getState().exportPreferences).toEqual(library);
     expect(useSettingsStore.getState().error).toBe('Unable to reset preferences.');
     expect(i18next.language).toBe('tr_TR');
   });

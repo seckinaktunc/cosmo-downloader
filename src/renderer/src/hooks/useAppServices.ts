@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { useDownloadStore } from '../stores/downloadStore';
 import { useHistoryStore } from '../stores/historyStore';
 import { useQueueStore } from '../stores/queueStore';
 import { useSettingsStore } from '../stores/settingsStore';
@@ -14,7 +13,6 @@ export function useAppServices(): void {
   const loadHistory = useHistoryStore((state) => state.load);
   const loadQueue = useQueueStore((state) => state.load);
   const loadUpdates = useUpdateStore((state) => state.load);
-  const subscribeToDownloads = useDownloadStore((state) => state.subscribe);
   const subscribeToHistory = useHistoryStore((state) => state.subscribe);
   const subscribeToQueue = useQueueStore((state) => state.subscribe);
   const subscribeToUpdates = useUpdateStore((state) => state.subscribe);
@@ -27,7 +25,6 @@ export function useAppServices(): void {
     void loadQueue();
     void loadHistory();
     void loadUpdates();
-    subscribeToDownloads();
     subscribeToQueue();
     subscribeToHistory();
     subscribeToUpdates();
@@ -57,7 +54,6 @@ export function useAppServices(): void {
     loadQueue,
     loadHistory,
     loadUpdates,
-    subscribeToDownloads,
     subscribeToQueue,
     subscribeToHistory,
     subscribeToUpdates,

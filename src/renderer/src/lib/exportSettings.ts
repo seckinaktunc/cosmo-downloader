@@ -1,13 +1,23 @@
 import { coerceExportSettingsForFormat } from '@shared/exportCompatibility';
+import { sameExportOptions } from '@shared/exportPreferences';
 import { FRAME_RATE_OPTIONS, RESOLUTION_OPTIONS, isAudioOnlyFormat } from '@shared/formatOptions';
 import { normalizeTrimRange } from '@shared/trim';
 import { resolveVideoSelection, sourceFrameRates, sourceHeights } from '@shared/sourceFormats';
 import type { ExportSettings, VideoMetadata } from '@shared/types';
 import { replaceOutputExtension } from '@renderer/lib/outputPath';
 
-// Playlist rows are resolved individually when downloaded. Retain the requested
-// quality until then, including values from custom presets.
-function playlistChoices(
+// Compare the media choices separately from the intended destination.
+export function sameExport(a: ExportSettings, b: ExportSettings): boolean {
+  return (
+    sameExportOptions(a, b) &&
+    a.trimStartSeconds === b.trimStartSeconds &&
+    a.trimEndSeconds === b.trimEndSeconds
+  );
+}
+
+// Include the current output target when it differs from available source
+// choices. Playlist rows are resolved individually when downloaded.
+function choicesWithTarget(
   choices: readonly number[],
   value?: number | 'auto'
 ): Array<number | 'auto'> {
@@ -21,8 +31,10 @@ export function getResolutionOptions(
   selected?: ExportSettings['resolution']
 ): Array<number | 'auto'> {
   if (metadata?.playlist || metadata?.playlistEntry)
-    return playlistChoices([...RESOLUTION_OPTIONS, 2880, 3240, 4320], selected);
-  return ['auto', ...(metadata ? sourceHeights(metadata) : RESOLUTION_OPTIONS)];
+    return choicesWithTarget([...RESOLUTION_OPTIONS, 2880, 3240, 4320], selected);
+  return metadata
+    ? choicesWithTarget(sourceHeights(metadata), selected)
+    : ['auto', ...RESOLUTION_OPTIONS];
 }
 
 export function getFrameRateOptions(
@@ -31,8 +43,10 @@ export function getFrameRateOptions(
   selected?: ExportSettings['frameRate']
 ): Array<number | 'auto'> {
   if (metadata?.playlist || metadata?.playlistEntry)
-    return playlistChoices([24, 25, 30, 50, 60, 90, 120, 144, 240], selected);
-  return metadata ? ['auto', ...sourceFrameRates(metadata, resolution)] : [...FRAME_RATE_OPTIONS];
+    return choicesWithTarget([24, 25, 30, 50, 60, 90, 120, 144, 240], selected);
+  return metadata
+    ? choicesWithTarget(sourceFrameRates(metadata, resolution), selected)
+    : [...FRAME_RATE_OPTIONS];
 }
 
 export function normalizeExportSettings(

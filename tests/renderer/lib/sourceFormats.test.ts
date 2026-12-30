@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
 import { readExportPreferences } from '@shared/exportPreferences';
+import { videoPresets } from '@shared/exportPresets';
 import type { VideoMetadata } from '@shared/types';
 import {
   getFrameRateOptions,
@@ -29,6 +30,26 @@ const source: VideoMetadata = {
 };
 
 describe('source video options', () => {
+  it('keeps the Small & Shareable limits on an unavailable source pair without changing manual choices', () => {
+    const preset = videoPresets.find((entry) => entry.id === 'small-shareable')!;
+    const options = { ...DEFAULT_EXPORT_SETTINGS, ...preset.settings };
+    for (const media of [source, { ...source, formats: [], fpsOptions: [] }]) {
+      const selected = normalizeExportSettings(options, media);
+      expect(selected).toMatchObject({ resolution: 720, frameRate: 30 });
+      expect(getResolutionOptions(media, selected.resolution)).toContain(720);
+      expect(getFrameRateOptions(media, selected.resolution, selected.frameRate)).toContain(30);
+      expect(normalizeExportSettings(selected, media)).toEqual(selected);
+    }
+    expect(normalizeExportSettings({ ...options, resolution: 962 }, source)).toMatchObject({
+      resolution: 962,
+      frameRate: 'auto'
+    });
+    expect(normalizeExportSettings({ ...options, frameRate: 'auto' }, source)).toMatchObject({
+      resolution: 962,
+      frameRate: 'auto'
+    });
+  });
+
   it('uses distinct, sorted stream heights and only the frame rates for that height', () => {
     expect(getResolutionOptions(source)).toEqual(['auto', 962, 2880, 4320]);
     expect(getFrameRateOptions(source)).toEqual(['auto', 30, 119.88, 240]);

@@ -1,6 +1,7 @@
+import { broadcast } from '../ipc/broadcast';
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { app, webContents } from 'electron';
+import { app, autoUpdater as nativeUpdater } from 'electron';
 import log from 'electron-log/main';
 import { autoUpdater } from 'electron-updater';
 import { IPC_CHANNELS } from '../../shared/ipc';
@@ -11,7 +12,10 @@ import type {
   UpdateState
 } from '../../shared/types';
 import { fail, ok } from '../utils/ipcResult';
+import { redactLog } from './diagnostics';
 import type { SettingsService } from './settingsService';
+import { createLinuxUpdater } from './appImageInstall';
+import { reconcileAppImageRename } from './startupService';
 import { isVersionGreater } from './updateNotifierHelpers';
 
 const RELEASE_REPOSITORY = 'seckinaktunc/cosmo-downloader';
@@ -40,8 +44,8 @@ type UpdaterClient = {
   autoInstallOnAppQuit: boolean;
   allowPrerelease: boolean;
   logger: unknown;
-  updateConfigPath?: string;
-  on: (event: string, listener: (...args: unknown[]) => void) => void;
+  updateConfigPath?: string | null;
+  on: (event: Parameters<typeof autoUpdater.on>[0], listener: (...args: unknown[]) => void) => void;
   checkForUpdates: () => Promise<unknown>;
   downloadUpdate: () => Promise<unknown>;
   quitAndInstall: (isSilent?: boolean, isForceRunAfter?: boolean) => void;
@@ -168,13 +172,18 @@ export class UpdateService {
   private readonly userDataPath: string;
   private state: UpdateState = { status: 'idle' };
   private activeCheckMode: UpdateCheckMode | null = null;
+  private cancelMacHandoff?: () => void;
   private readonly stateListeners = new Set<(state: UpdateState) => void>();
 
   constructor(
-    private readonly settingsService: SettingsService,
+    private readonly settingsService: Pick<SettingsService, 'get'>,
     options: UpdateServiceOptions = {}
   ) {
-    this.updater = options.updater ?? (autoUpdater as unknown as UpdaterClient);
+    this.updater =
+      options.updater ??
+      (process.platform === 'linux' && app.isPackaged && process.env.APPIMAGE
+        ? createLinuxUpdater()
+        : autoUpdater);
     this.isPackaged = options.isPackaged ?? (() => app.isPackaged);
     this.readOnlyChecks = !!options.allowDevelopmentChecks && !this.isPackaged();
     this.isMediaBusy = options.isMediaBusy ?? (() => false);
@@ -271,7 +280,16 @@ export class UpdateService {
       return fail('BUSY', 'Finish active downloads before restarting to install the update.');
     }
 
-    this.updater.quitAndInstall(true, true);
+    try {
+      this.updater.quitAndInstall(true, true);
+    } catch (error) {
+      this.handleError(error);
+      return fail('PROCESS_FAILED', this.errorMessage(error));
+    }
+    // electron-updater can emit an error and return normally on refusal.
+    const state = this.getState();
+    if (state.status === 'error')
+      return fail('PROCESS_FAILED', state.error ?? 'Unable to start the installer.');
     return ok(this.state);
   }
 
@@ -377,6 +395,13 @@ export class UpdateService {
   }
 
   private registerUpdaterEvents(): void {
+    if (this.platform === 'linux' && this.isPackaged()) {
+      this.updater.on('appimage-filename-updated', (destination) => {
+        if (typeof destination === 'string' && this.settingsService.get().launchAtStartup)
+          reconcileAppImageRename(destination);
+      });
+    }
+
     this.updater.on('checking-for-update', () => {
       this.setState({ ...this.state, status: 'checking', error: undefined });
     });
@@ -409,7 +434,7 @@ export class UpdateService {
     });
 
     this.updater.on('update-downloaded', (event) => {
-      this.setState({
+      const downloaded: UpdateState = {
         status: 'downloaded',
         updateInfo: summarizeUpdateInfo(
           (event ?? this.state.updateInfo ?? {}) as MinimalUpdateInfo
@@ -417,7 +442,24 @@ export class UpdateService {
         progress: { percent: 100 },
         checkedAt: this.state.checkedAt,
         error: undefined
-      });
+      };
+      if (!shouldUseArchSpecificMacFeed(this.platform, this.isPackaged())) {
+        this.setState(downloaded);
+        return;
+      }
+      // MacUpdater reports the ZIP before Squirrel finishes its native fetch.
+      // An early quitAndInstall would leave a deferred quit behind even if
+      // the user has continued to the main window and started another job.
+      this.cancelMacHandoff?.();
+      const ready = (): void => {
+        this.cancelMacHandoff = undefined;
+        this.setState(downloaded);
+      };
+      nativeUpdater.once('update-downloaded', ready);
+      this.cancelMacHandoff = () => {
+        nativeUpdater.off('update-downloaded', ready);
+        this.cancelMacHandoff = undefined;
+      };
     });
 
     this.updater.on('error', (error) => {
@@ -426,10 +468,11 @@ export class UpdateService {
   }
 
   private handleError(error: unknown): void {
+    this.cancelMacHandoff?.();
     const message = this.errorMessage(error);
     log.error('[updates]', message);
 
-    if (this.activeCheckMode === 'launch') {
+    if (this.activeCheckMode === 'launch' && ['idle', 'checking'].includes(this.state.status)) {
       this.setState({ status: 'idle' });
       return;
     }
@@ -442,7 +485,7 @@ export class UpdateService {
   }
 
   private errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
+    return redactLog(error instanceof Error ? error.message : String(error));
   }
 
   private setState(state: UpdateState): void {
@@ -454,10 +497,6 @@ export class UpdateService {
   }
 
   private broadcast(): void {
-    for (const contents of webContents.getAllWebContents()) {
-      if (!contents.isDestroyed()) {
-        contents.send(IPC_CHANNELS.updates.state, this.state);
-      }
-    }
+    broadcast(IPC_CHANNELS.updates.state, this.state);
   }
 }

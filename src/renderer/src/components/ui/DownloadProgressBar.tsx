@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { formatPercent } from '@renderer/lib/formatters';
 import { cn } from '@renderer/lib/utils';
-import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import {
   summarizeTransfers,
@@ -13,6 +12,7 @@ import { useActiveTransfers } from '@renderer/hooks/useActiveTransfers';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from './HoverCard';
 import { MediaCard } from './MediaCard';
 import { Progress } from './Progress';
+import { Icon } from './Icon';
 
 // Leave room for Cancel, the 34px compact icon column and the native title bar controls.
 const cardInsets = { top: 8, bottom: 8, left: 8, right: 216 };
@@ -26,15 +26,7 @@ export function TransferCard({
   compact: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const logPath = transfer.progress?.logPath;
-  const direct = useHistoryStore((state) =>
-    transfer.id === 'direct' && logPath
-      ? state.entries.find(
-          (entry) => entry.status === 'started' && !entry.queueItemId && entry.logPath === logPath
-        )
-      : undefined
-  );
-  const item = transfer.item ?? direct;
+  const { item } = transfer;
   const { stage, percentage, speed, eta } = summarizeTransfers([transfer]);
   const stageLabel = t(`download.${stage}`);
   const footer = (
@@ -44,7 +36,16 @@ export function TransferCard({
     >
       <div className="flex items-center justify-between gap-2 whitespace-nowrap">
         <span>
-          {stageLabel} <span className="font-bold">{formatPercent(percentage)}</span>
+          {stageLabel}{' '}
+          {stage !== 'preparing' && percentage == null ? (
+            <Icon
+              name="spinner"
+              aria-hidden="true"
+              className="inline size-3.5 motion-reduce:animate-none"
+            />
+          ) : (
+            <span className="font-bold">{formatPercent(percentage)}</span>
+          )}
         </span>
         <span className="truncate text-muted-foreground">
           {transferDetails(stage, speed, eta, t)}

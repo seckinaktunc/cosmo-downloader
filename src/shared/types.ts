@@ -122,7 +122,10 @@ export type AppSettings = {
   preferencesSectionsExpanded: PreferencesSectionsExpanded;
 };
 
-export type SettingsUpdate = Partial<AppSettings>;
+export type NestedSettingsKey = 'preferencesSectionsExpanded' | 'notifyWhen' | 'historyVisibility';
+export type SettingsUpdate = Partial<Omit<AppSettings, NestedSettingsKey>> & {
+  [K in NestedSettingsKey]?: Partial<NonNullable<AppSettings[K]>>;
+};
 
 export type ResetPreferencesResult = {
   settings: AppSettings;
@@ -357,6 +360,8 @@ export type QueueItem = {
 
 export type QueueSnapshot = {
   items: QueueItem[];
+  /** Only sent on an explicit read to hydrate a new renderer. */
+  progressById?: Record<string, DownloadProgress>;
   activeItemId?: string;
   paused: boolean;
   /** Unique downloads started in this run, including concurrent and already pruned items. */

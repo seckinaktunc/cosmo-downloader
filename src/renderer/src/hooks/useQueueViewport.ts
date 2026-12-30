@@ -24,9 +24,10 @@ export function useQueueViewport(length: number): {
       if (!height) return;
       const first = Math.floor(element.scrollTop / height);
       const count = Math.ceil(element.clientHeight / height) + 1;
-      const focused = element.contains(document.activeElement)
-        ? document.activeElement?.closest<HTMLElement>('[data-queue-id]')?.dataset.queueId
+      const rowData = element.contains(document.activeElement)
+        ? document.activeElement?.closest<HTMLElement>('[role="listitem"]')?.dataset
         : undefined;
+      const focused = rowData?.queueId ?? rowData?.historyId;
       setViewport((previous) =>
         previous.height === height &&
         previous.count === count &&

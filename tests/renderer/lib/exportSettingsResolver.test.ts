@@ -96,6 +96,7 @@ describe('exportSettingsResolver', () => {
     expect(resolved.locationDisplayMode).toBe('effective');
     expect(resolved.readOnly).toBe(false);
     expect(resolved.metadata?.title).toBe('preview');
+    expect(resolved.settings).toBeUndefined();
   });
 
   it('resolves editable queue settings for pending items', () => {
@@ -109,6 +110,7 @@ describe('exportSettingsResolver', () => {
     });
 
     expect(resolved.exportSettings).toBe(settings);
+    expect(resolved.settings).toBe(item.settings);
     expect(resolved.downloadedPath).toBeUndefined();
     expect(resolved.locationDisplayPath).toBe(settings.savePath);
     expect(resolved.locationDisplayMode).toBe('effective');
@@ -128,6 +130,48 @@ describe('exportSettingsResolver', () => {
 
     expect(resolvePreview(entry.metadata.requestId).downloadedPath).toBe(entry.outputPath);
     expect(resolvePreview('fresh-request').downloadedPath).toBeUndefined();
+  });
+
+  it('keeps a changed preview editable and reveals only its matching completed export', () => {
+    const video = {
+      ...historyEntry('preview'),
+      exportSettings: {
+        ...settings,
+        outputFormat: 'mp4' as const,
+        savePath: '/downloads/Test.mp4'
+      },
+      outputPath: '/downloads/Test (1).mp4'
+    };
+    const audio = {
+      ...video,
+      id: 'audio',
+      exportSettings: {
+        ...settings,
+        outputFormat: 'mp3' as const,
+        savePath: '/downloads/Test.mp3'
+      },
+      outputPath: '/downloads/Test (2).mp3'
+    };
+    const preview = (
+      previewExportSettings: ExportSettings,
+      entries = [video, audio]
+    ): string | undefined =>
+      resolveExportSettingsTarget({
+        activeTarget: { type: 'preview' },
+        previewMetadata: video.metadata,
+        previewExportSettings,
+        queueItems: [],
+        historyEntries: entries
+      }).downloadedPath;
+
+    expect(preview(audio.exportSettings, [video])).toBeUndefined();
+    expect(preview(audio.exportSettings)).toBe(audio.outputPath);
+    expect(preview(video.exportSettings, [audio, video])).toBe(video.outputPath);
+    expect(preview({ ...video.exportSettings, trimStartSeconds: 2 })).toBeUndefined();
+    expect(preview({ ...video.exportSettings, savePath: '/other/Test.mp4' })).toBeUndefined();
+    expect(preview({ ...video.exportSettings, videoCodec: 'vp9' })).toBeUndefined();
+    video.settings.createFolderPerDownload = true;
+    expect(preview(video.exportSettings)).toBeUndefined();
   });
 
   it('uses the actual output for a completed queue item', () => {
@@ -157,6 +201,7 @@ describe('exportSettingsResolver', () => {
     });
 
     expect(resolved.exportSettings).toBe(settings);
+    expect(resolved.settings).toBe(entry.settings);
     expect(resolved.downloadedPath).toBe(entry.outputPath);
     expect(resolved.locationDisplayPath).toBe(entry.outputPath);
     expect(resolved.locationDisplayMode).toBe('raw');

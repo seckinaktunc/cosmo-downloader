@@ -4,7 +4,11 @@ import type { QueueItem, VideoMetadata } from '@shared/types';
 import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
-import { matchingQueueItem, usePlaylistQueue } from '@renderer/lib/playlistQueue';
+import {
+  matchingPlaylistTrack,
+  matchingQueueItem,
+  usePlaylistQueue
+} from '@renderer/lib/playlistQueue';
 
 const settings = createDefaultSettings('/downloads');
 const track: VideoMetadata = {
@@ -41,19 +45,56 @@ const playlist: VideoMetadata = {
 };
 
 describe('matchingQueueItem', () => {
+  const retained = { ...queued, id: 'done', status: 'completed' as const };
+  const duplicate = { ...queued, id: 'second', metadata: { ...track, requestId: 'refetched' } };
+
   it('only matches retained completed items when explicitly selected', () => {
-    const retained = { ...queued, id: 'done', status: 'completed' as const };
-    expect(matchingQueueItem([retained], track)).toBeUndefined();
-    expect(matchingQueueItem([retained, queued], track)).toBe(queued);
-    expect(matchingQueueItem([retained, queued], track, retained.id)).toBe(retained);
+    expect(matchingQueueItem([retained], track, undefined, queued)).toBeUndefined();
+    expect(matchingQueueItem([retained, queued], track, undefined, queued)).toBe(queued);
+    expect(matchingQueueItem([retained, queued], track, retained.id, queued)).toBe(retained);
   });
 
-  it('prefers the selected duplicate, then the request ID, then the video URL', () => {
-    const duplicate = { ...queued, id: 'second', metadata: { ...track, requestId: 'refetched' } };
+  it('uses a request ID for Start but requires a unique match or an explicit ID to remove', () => {
     const items = [queued, duplicate];
-    expect(matchingQueueItem(items, track, duplicate.id)).toBe(duplicate);
-    expect(matchingQueueItem(items, duplicate.metadata, 'removed')).toBe(duplicate);
-    expect(matchingQueueItem(items, { ...track, requestId: 'fresh' })).toBe(queued);
+    expect(matchingQueueItem(items, duplicate.metadata, undefined, queued)).toBe(duplicate);
+    expect(matchingQueueItem(items, { ...track, requestId: 'fresh' }, undefined, queued)).toBe(
+      queued
+    );
+    expect(matchingQueueItem(items, track, duplicate.id, queued, 'remove')).toBe(duplicate);
+    expect(matchingQueueItem(items, track, undefined, queued, 'remove')).toBeUndefined();
+    expect(matchingQueueItem([duplicate], track, 'removed', queued, 'remove')).toBeUndefined();
+  });
+
+  it.each([
+    { trimStartSeconds: 2 },
+    { trimEndSeconds: 4 },
+    { outputFormat: 'mp3' as const },
+    { savePath: '/elsewhere/Song.mp4' }
+  ])('checks %o before matching a source or request', (changes) => {
+    const other = { ...queued, exportSettings: { ...queued.exportSettings, ...changes } };
+    for (const order of [
+      [other, duplicate],
+      [duplicate, other]
+    ]) {
+      expect(matchingQueueItem(order, track, undefined, queued, 'remove')).toBe(duplicate);
+    }
+  });
+
+  it('matches individual playlist entries using the playlist folder, name and reset trim', () => {
+    const request = {
+      settings: { ...settings, fileNameTemplate: '{index} - {title}' },
+      exportSettings: {
+        ...queued.exportSettings,
+        savePath: '/custom/Playlist.mp4',
+        trimStartSeconds: 10
+      }
+    };
+    const row = { ...queued, requestedOutputPath: '/custom/01 - Song.mp4' };
+    expect(matchingPlaylistTrack([duplicate, row], playlist, 0, request)).toBe(row);
+    expect(
+      matchingPlaylistTrack([row, { ...row, id: 'copy' }], playlist, 0, request)
+    ).toBeUndefined();
+    expect(matchingPlaylistTrack([row], playlist, 2, request)).toBeUndefined();
   });
 });
 

@@ -30,7 +30,6 @@ import type {
   QueueReorderRequest,
   DownloadLogReadRequest,
   DownloadLogRequest,
-  DownloadStartRequest,
   FetchMetadataRequest,
   FetchScrubPreviewFragmentRequest,
   IpcResult,
@@ -92,9 +91,8 @@ export type RegisteredServices = {
   engine: EngineUpdateService;
 };
 
-export function registerIpcHandlers(): RegisteredServices {
+export function registerIpcHandlers(settingsService = new SettingsService()): RegisteredServices {
   const compactWindows = new WeakMap<BrowserWindow, CompactWindowController>();
-  const settingsService = new SettingsService();
   nativeTheme.themeSource = settingsService.get().theme ?? 'dark';
   const preferences = (): AppSettings => settingsService.get();
   const desktop = new DesktopPreferences(preferences);
@@ -126,7 +124,8 @@ export function registerIpcHandlers(): RegisteredServices {
   const downloadService = new DownloadService(binaryService);
   const historyService = new HistoryService(
     undefined,
-    () => settingsService.get().historyLimitItems,
+    () =>
+      settingsService.recovery ? Number.POSITIVE_INFINITY : settingsService.get().historyLimitItems,
     () => settingsService.get().historyVisibility,
     () => preferences().recordHistory !== false
   );
@@ -174,7 +173,6 @@ export function registerIpcHandlers(): RegisteredServices {
     recentFiles.add(path);
     if (recentFiles.size > 100) recentFiles.delete(recentFiles.values().next().value!);
   };
-  const directDownloads = new Set<Promise<unknown>>();
   app.on('before-quit', (event) => {
     if (readyToQuit) return;
     event.preventDefault();
@@ -186,7 +184,6 @@ export function registerIpcHandlers(): RegisteredServices {
         () => metadataCoordinator.dispose(),
         () => downloadService.cancelAndWait(),
         () => engine.dispose(),
-        () => Promise.allSettled([...directDownloads]),
         () => searchService.dispose(),
         () => settingsWrite
       ],
@@ -228,55 +225,94 @@ export function registerIpcHandlers(): RegisteredServices {
     const preferred = preferences().defaultSearchPlatform;
     return ok(preferred && preferred !== 'last' ? { ...search, provider: preferred } : search);
   });
+  let settingsWrite = Promise.resolve();
+  const serializeSetting = <T>(update: SettingsUpdate, write: () => Promise<T>): Promise<T> => {
+    // Consent can be withdrawn while an earlier save is blocked by disk I/O
+    // or a confirmation dialog. Stop background work before joining the queue.
+    if (update.autoPasteLinks !== undefined) metadataCoordinator.invalidateAutoPaste();
+    if (update.clipboardPrefetchEnabled === false || update.cookiesBrowser != null) {
+      metadataCoordinator.invalidateClipboardPrefetch();
+    }
+    const release = settingsService.restrictUntilSaved(update);
+    const task = settingsWrite.then(write).finally(release);
+    settingsWrite = task.then(
+      () => undefined,
+      () => undefined
+    );
+    return task;
+  };
   handleIpc(IPC_CHANNELS.search.saveSettings, (_event, settings: SearchSettings) =>
-    searchService.saveSettings(settings)
+    serializeSetting({}, async () =>
+      settingsService.recovery
+        ? fail('UNKNOWN', 'Settings are protected until recovery.')
+        : searchService.saveSettings(settings)
+    )
   );
 
-  handleIpc(IPC_CHANNELS.settings.get, () => ok(settingsService.get()));
-  handleIpc(IPC_CHANNELS.settings.getExportPreferences, () => ok(exportPreferences.get()));
-  handleIpc(
-    IPC_CHANNELS.settings.saveExportPreferences,
-    async (_event, preferences: ExportPreferences) => {
+  handleIpc(IPC_CHANNELS.settings.get, () => ok(settingsService.getCommitted()));
+  handleIpc(IPC_CHANNELS.settings.getExportPreferences, async () => {
+    await settingsWrite;
+    return ok(exportPreferences.get());
+  });
+  handleIpc(IPC_CHANNELS.settings.saveExportPreferences, (_event, preferences: ExportPreferences) =>
+    serializeSetting({}, async () => {
       try {
         await exportPreferences.save(preferences);
         return ok(null);
       } catch {
         return fail('UNKNOWN', 'Unable to save export preferences.');
       }
-    }
+    })
   );
 
-  const applySettings = async (update: SettingsUpdate): Promise<IpcResult<AppSettings>> => {
-    const previous = preferences();
+  const applySettings = async (
+    update: SettingsUpdate,
+    resetLibrary?: ExportPreferences
+  ): Promise<IpcResult<AppSettings>> => {
+    if (settingsService.recovery) return fail('UNKNOWN', 'Settings are protected until recovery.');
+    const previous = settingsService.getCommitted();
     const remove = await confirmedHistoryRemoval(
       previous,
       update,
       () => historyService.get(),
       confirmHistoryRemoval
     );
-    if (remove === null || quitting) return ok(preferences());
-    if (
+    if (remove === null || quitting)
+      return resetLibrary
+        ? fail('UNKNOWN', 'Unable to reset preferences.')
+        : ok(settingsService.getCommitted());
+    const previousLibrary = resetLibrary ? exportPreferences.get() : undefined;
+    if (resetLibrary) await exportPreferences.save(resetLibrary);
+    const startupChanged =
       typeof update.launchAtStartup === 'boolean' &&
-      update.launchAtStartup !== previous.launchAtStartup
-    ) {
-      try {
-        await setLaunchAtStartup(update.launchAtStartup);
-      } catch (error) {
+      update.launchAtStartup !== previous.launchAtStartup;
+    let settings: AppSettings;
+    let startupApplied = false;
+    try {
+      if (startupChanged) {
+        await setLaunchAtStartup(!!update.launchAtStartup);
+        startupApplied = true;
+      }
+      settings = await settingsService.update(update);
+      if (settings.maxRecentSearches !== previous.maxRecentSearches) {
+        const saved = await searchService.saveSettings(searchService.getSettings());
+        if (!saved.ok) {
+          await settingsService.update(previous);
+          throw new Error(saved.error.message);
+        }
+      }
+    } catch (error) {
+      // Compensate both independent stores. Even a failed login registration
+      // must not prevent restoration of the previous export library.
+      const restored = await Promise.allSettled([
+        previousLibrary && exportPreferences.save(previousLibrary),
+        startupApplied && setLaunchAtStartup(!!previous.launchAtStartup)
+      ]);
+      if (restored.some((r) => r.status === 'rejected'))
         return fail(
           'UNKNOWN',
-          error instanceof Error ? error.message : 'Could not change launch at startup.'
+          'Preferences were only partially restored. Check export and startup settings.'
         );
-      }
-    }
-    let settings: AppSettings;
-    try {
-      settings = await settingsService.update(update);
-    } catch (error) {
-      if (
-        update.launchAtStartup !== undefined &&
-        update.launchAtStartup !== previous.launchAtStartup
-      )
-        await setLaunchAtStartup(!!previous.launchAtStartup);
       throw error;
     }
     if (remove.length) {
@@ -292,8 +328,6 @@ export function registerIpcHandlers(): RegisteredServices {
     if (update.theme != null) nativeTheme.themeSource = settings.theme ?? 'dark';
     if (settings.logRetentionDays !== previous.logRetentionDays)
       void expireLogs(logsDirectory, settings.logRetentionDays ?? 7);
-    if (update.maxRecentSearches != null)
-      await searchService.saveSettings(searchService.getSettings());
     if (update.simultaneousDownloads != null || update.removeCompletedItems != null)
       queueService.applySettings();
     if (
@@ -316,33 +350,29 @@ export function registerIpcHandlers(): RegisteredServices {
     return ok(settings);
   };
 
-  let settingsWrite = Promise.resolve();
-  const serializeSetting = <T>(write: () => Promise<T>): Promise<T> => {
-    const task = settingsWrite.then(write);
-    settingsWrite = task.then(
-      () => undefined,
-      () => undefined
-    );
-    return task;
-  };
   handleIpc(IPC_CHANNELS.settings.update, (_event, update: SettingsUpdate) =>
-    serializeSetting(() => applySettings(update))
+    serializeSetting(update, () => applySettings(update))
   );
   handleIpc(IPC_CHANNELS.settings.reset, () =>
-    serializeSetting(async () => {
-      try {
-        const defaults = createResetPreferences(preferences(), exportPreferences.get());
-        const updated = await applySettings(defaults.settings);
-        if (!updated.ok) return updated;
-        await exportPreferences.save(defaults.exportPreferences);
-        return ok({ settings: updated.data, exportPreferences: exportPreferences.get() });
-      } catch (error) {
-        return fail(
-          'UNKNOWN',
-          error instanceof Error ? error.message : 'Unable to reset preferences.'
-        );
+    serializeSetting(
+      { clipboardPrefetchEnabled: false, autoPasteLinks: false, cookiesBrowser: 'none' },
+      async () => {
+        try {
+          const defaults = createResetPreferences(
+            settingsService.getCommitted(),
+            exportPreferences.get()
+          );
+          const updated = await applySettings(defaults.settings, defaults.exportPreferences);
+          if (!updated.ok) return updated;
+          return ok({ settings: updated.data, exportPreferences: exportPreferences.get() });
+        } catch (error) {
+          return fail(
+            'UNKNOWN',
+            error instanceof Error ? error.message : 'Unable to reset preferences.'
+          );
+        }
       }
-    })
+    )
   );
 
   handleIpc(
@@ -462,20 +492,6 @@ export function registerIpcHandlers(): RegisteredServices {
     return getCacheSummary();
   });
 
-  handleIpc(IPC_CHANNELS.download.start, (event, request: DownloadStartRequest) =>
-    downloadService
-      .start(event.sender, {
-        ...request,
-        settings: withCookieConsent(request.settings, preferences())
-      })
-      .then((result) => {
-        if (result.ok) rememberOutput(result.data.outputPath);
-        return result;
-      })
-  );
-
-  handleIpc(IPC_CHANNELS.download.cancel, () => downloadService.cancel());
-
   handleIpc(IPC_CHANNELS.logs.latest, async () =>
     ok(await latestMediaLog(logsDirectory, queueService.getSnapshot().items, historyService.get()))
   );
@@ -488,10 +504,7 @@ export function registerIpcHandlers(): RegisteredServices {
     copyDownloadLog(logsDirectory, request, (text) => clipboard.writeText(text))
   );
 
-  handleIpc(IPC_CHANNELS.queue.get, (event) => {
-    queueService.attach(event.sender);
-    return ok(queueService.getSnapshot());
-  });
+  handleIpc(IPC_CHANNELS.queue.get, (event) => ok(queueService.attach(event.sender)));
 
   handleIpc(IPC_CHANNELS.queue.add, async (_event, request: QueueAddRequest) => {
     if (!(await allowQueueItem(preferences(), queueService.getSnapshot().items, request.metadata)))
@@ -601,17 +614,6 @@ export function registerIpcHandlers(): RegisteredServices {
     if (!(await allowQueueItem(preferences(), queueService.getSnapshot().items, entry.metadata)))
       return fail('CANCELLED', 'Duplicate queue item skipped.');
     return queueService.addFromHistory(entry);
-  });
-
-  handleIpc(IPC_CHANNELS.history.startDownload, (event, request: HistoryItemRequest) => {
-    const task = historyService.startDownload(
-      event.sender,
-      downloadService,
-      request.entryId,
-      preferences
-    );
-    directDownloads.add(task);
-    return task.finally(() => directDownloads.delete(task));
   });
 
   handleIpc(IPC_CHANNELS.history.getFileSize, async (_event, request: HistoryItemRequest) =>

@@ -1,3 +1,6 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { CacheBudgetCoordinator } from '@main/services/cacheBudgetCoordinator';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchRemoteImage, validateRemoteImageUrl } from '@main/services/remoteImage';
 import { copyThumbnailImage, fetchThumbnailImage } from '@main/services/thumbnailService';
@@ -153,4 +156,59 @@ describe('bounded remote artwork', () => {
     fetchImage.mockResolvedValueOnce(new Response(png));
     expect((await fetchRemoteImage(url)).extension).toBe('png');
   });
+});
+
+it('reads chunked local formats, drops invalid content and releases cache memory under pressure', async () => {
+  // Generated 16x16 black frames. No internet, filesystem, or native image decoder.
+  const frames: Record<string, Buffer> = {
+    png,
+    ...Object.fromEntries(
+      Object.entries({
+        gif: 'R0lGODlhEAAQAPcfMQAAACQAAEgAAGwAAJAAALQAANgAAPwAAAAkACQkAEgkAGwkAJAkALQkANgkAPwkAABIACRIAEhIAGxIAJBIALRIANhIAPxIAABsACRsAEhsAGxsAJBsALRsANhsAPxsAACQACSQAEiQAGyQAJCQALSQANiQAPyQAAC0ACS0AEi0AGy0AJC0ALS0ANi0APy0AADYACTYAEjYAGzYAJDYALTYANjYAPzYAAD8ACT8AEj8AGz8AJD8ALT8ANj8APz8AAAAVSQAVUgAVWwAVZAAVbQAVdgAVfwAVQAkVSQkVUgkVWwkVZAkVbQkVdgkVfwkVQBIVSRIVUhIVWxIVZBIVbRIVdhIVfxIVQBsVSRsVUhsVWxsVZBsVbRsVdhsVfxsVQCQVSSQVUiQVWyQVZCQVbSQVdiQVfyQVQC0VSS0VUi0VWy0VZC0VbS0Vdi0Vfy0VQDYVSTYVUjYVWzYVZDYVbTYVdjYVfzYVQD8VST8VUj8VWz8VZD8VbT8Vdj8Vfz8VQAAqiQAqkgAqmwAqpAAqrQAqtgAqvwAqgAkqiQkqkgkqmwkqpAkqrQkqtgkqvwkqgBIqiRIqkhIqmxIqpBIqrRIqthIqvxIqgBsqiRsqkhsqmxsqpBsqrRsqthsqvxsqgCQqiSQqkiQqmyQqpCQqrSQqtiQqvyQqgC0qiS0qki0qmy0qpC0qrS0qti0qvy0qgDYqiTYqkjYqmzYqpDYqrTYqtjYqvzYqgD8qiT8qkj8qmz8qpD8qrT8qtj8qvz8qgAA/yQA/0gA/2wA/5AA/7QA/9gA//wA/wAk/yQk/0gk/2wk/5Ak/7Qk/9gk//wk/wBI/yRI/0hI/2xI/5BI/7RI/9hI//xI/wBs/yRs/0hs/2xs/5Bs/7Rs/9hs//xs/wCQ/ySQ/0iQ/2yQ/5CQ/7SQ/9iQ//yQ/wC0/yS0/0i0/2y0/5C0/7S0/9i0//y0/wDY/yTY/0jY/2zY/5DY/7TY/9jY//zY/wD8/yT8/0j8/2z8/5D8/7T8/9j8//z8/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQEAQAfACwAAAAAEAAQAAAIHQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFgQEBADs=',
+        webp: 'UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoQABAAAgA0JaQAA3AA/vv9UAA=',
+        jpg: '/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABLAAEBAAAAAAAAAAAAAAAAAAAACAEBAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AJ/AB//Z'
+      }).map(([key, data]) => [key, Buffer.from(data, 'base64')])
+    )
+  };
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests++;
+    const frame = frames[request.url!.slice(1)] ?? Buffer.from('not an image');
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+    response.write(frame.subarray(0, 6));
+    response.end(frame.subarray(6));
+  });
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('Missing local port');
+    const local = 'http://127.0.0.1:' + address.port + '/';
+    fetchImage.mockImplementation((url: string, options: RequestInit) => fetch(url, options));
+    for (const [key, data] of Object.entries(frames)) {
+      const image = await fetchRemoteImage(new URL(local + key));
+      expect(image.extension).toBe(key);
+      expect(image.buffer.equals(data)).toBe(true);
+    }
+    await expect(fetchRemoteImage(new URL(local + 'invalid'))).rejects.toThrow(/invalid/);
+    const budget = new CacheBudgetCoordinator(4096);
+    const cache = new ScrubPreviewService(budget);
+    const results = await Promise.all(
+      Array.from({ length: 100 }, () => cache.fetchScrubPreviewFragment({ url: local + 'png' }))
+    );
+    expect(results.every((result) => result.ok)).toBe(true);
+    expect(requests).toBe(6);
+    const retained = budget.getTotalSizeBytes();
+    expect(retained).toBeGreaterThan(0);
+    expect(cache.getRetainedSizeBytes()).toBe(retained);
+    budget.setLimitBytes(retained - 1);
+    expect(cache.hasClearableEntries()).toBe(false);
+    budget.setLimitBytes(0);
+    await cache.fetchScrubPreviewFragment({ url: local + 'png' });
+    expect(requests).toBe(7);
+    expect(cache.getRetainedSizeBytes()).toBe(0);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
 });

@@ -4,6 +4,7 @@ import type { ExportSettings } from '../../../shared/types';
 import { resolveExportSettingsTarget } from '../lib/exportSettingsResolver';
 import { useHistoryStore } from '../stores/historyStore';
 import { useQueueStore } from '../stores/queueStore';
+import { useSettingsStore } from '../stores/settingsStore';
 import { useUiStore } from '../stores/uiStore';
 import { useVideoStore } from '../stores/videoStore';
 
@@ -13,6 +14,7 @@ export function useActiveExportSettings(): ReturnType<typeof resolveExportSettin
   const { t } = useTranslation();
   const activeTarget = useUiStore((state) => state.activeExportTarget);
   const previewExportSettings = useUiStore((state) => state.previewExportSettings);
+  const previewFolder = useSettingsStore((state) => state.settings?.createFolderPerDownload);
   const updatePreviewExportSettings = useUiStore((state) => state.updatePreviewExportSettings);
   const setLastEditableExportSettings = useUiStore((state) => state.setLastEditableExportSettings);
   const metadata = useVideoStore((state) => state.metadata);
@@ -27,6 +29,7 @@ export function useActiveExportSettings(): ReturnType<typeof resolveExportSettin
         activeTarget,
         previewMetadata: metadata,
         previewExportSettings,
+        previewFolder,
         queueItems,
         historyEntries,
         labels: {
@@ -37,7 +40,7 @@ export function useActiveExportSettings(): ReturnType<typeof resolveExportSettin
           unavailable: t('exportTarget.unavailable')
         }
       }),
-    [activeTarget, historyEntries, metadata, previewExportSettings, queueItems, t]
+    [activeTarget, historyEntries, metadata, previewExportSettings, previewFolder, queueItems, t]
   );
 
   const updateExportSettings = useCallback(

@@ -1,6 +1,8 @@
 import type { App, BrowserWindow, WebContents } from 'electron';
 import { execFile } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -43,6 +45,75 @@ async function verifyTools(): Promise<void> {
     });
     if (!signature.test(stdout)) throw new Error('Unexpected binary version response.');
     console.log('[smoke-test]', stdout.split(/\r?\n/)[0].slice(0, 120));
+  }
+  // Exercise the actual executables on the mounted filesystem. Keep every write
+  // inside the disposable profile created and removed by the smoke runner.
+  const cwd = await mkdtemp(join(process.env.COSMO_SMOKE_PROFILE!, 'media-'));
+  const run = (binary: string, args: string[]): Promise<string> =>
+    promisify(execFile)(binary, args, {
+      cwd,
+      windowsHide: true,
+      timeout: 15000,
+      maxBuffer: 128 * 1024
+    }).then(({ stdout }) => stdout);
+  await run(ffmpeg, [
+    '-nostdin',
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=r=8000:cl=mono',
+    '-t',
+    '1',
+    'fixture.wav'
+  ]);
+  const wav = await readFile(join(cwd, 'fixture.wav'));
+  const server = createServer((request, response) => {
+    if (request.url !== '/fixture.wav') {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'audio/wav', 'content-length': wav.length });
+    response.end(wav);
+  });
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('Loopback listener failed.');
+    const title = await run(ytdlp, [
+      '--ignore-config',
+      '--no-cache-dir',
+      '--proxy',
+      '',
+      '--no-playlist',
+      '--no-simulate',
+      '--print',
+      'before_dl:%(title)s',
+      '-o',
+      'received.wav',
+      `http://127.0.0.1:${address.port}/fixture.wav`
+    ]);
+    const codec = await run(ffprobe, [
+      '-v',
+      'error',
+      '-show_entries',
+      'stream=codec_name',
+      '-of',
+      'csv=p=0',
+      'received.wav'
+    ]);
+    if (
+      !title.trim() ||
+      codec.trim() !== 'pcm_s16le' ||
+      !(await readFile(join(cwd, 'received.wav'))).equals(wav)
+    )
+      throw Error('Bundled media round trip failed.');
+    console.log('[smoke-test] Loopback metadata, audio bytes and codec verified.');
+  } finally {
+    server.close();
+    server.closeAllConnections();
   }
 }
 

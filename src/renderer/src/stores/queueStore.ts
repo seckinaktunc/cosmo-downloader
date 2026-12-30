@@ -1,4 +1,3 @@
-import { useDownloadStore } from './downloadStore';
 import { create } from 'zustand';
 import type {
   AppSettings,
@@ -42,7 +41,7 @@ type QueueState = {
   retry: (itemId: string) => Promise<boolean>;
   reorder: (itemId: string, direction: 'up' | 'down') => Promise<void>;
   move: (itemId: string, targetIndex: number) => Promise<void>;
-  moveMany: (itemIds: string[], targetIndex: number) => Promise<void>;
+  moveMany: (itemIds: string[], targetIndex: number) => Promise<boolean>;
   updateExportSettings: (itemId: string, exportSettings: ExportSettings) => Promise<void>;
   flushExportSettingsSaves: () => Promise<boolean>;
   clear: () => Promise<void>;
@@ -57,7 +56,7 @@ function applySnapshot(
       snapshot.items.filter((item) => item.status === 'active').map((item) => item.id)
     );
     const progressById = Object.fromEntries(
-      Object.entries(state.progressById).filter(
+      Object.entries({ ...snapshot.progressById, ...state.progressById }).filter(
         ([itemId, progress]) => progress != null && activeProgressIds.has(itemId)
       )
     );
@@ -136,7 +135,10 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   isSubscribed: false,
 
   load: async () => {
+    const initial = get().items;
     const result = await window.cosmo.queue.get();
+    // A later structural broadcast supersedes an in-flight startup read.
+    if (get().items !== initial) return;
     if (result.ok) {
       applySnapshot(set, result.data);
     } else {
@@ -150,10 +152,7 @@ export const useQueueStore = create<QueueState>((set, get) => ({
     }
 
     window.cosmo.queue.onSnapshot((snapshot) => applySnapshot(set, snapshot));
-    window.cosmo.queue.onProgress((event) => {
-      if (event.progress) useDownloadStore.getState().observeQueueProgress(event.progress);
-      applyProgressEvent(set, event);
-    });
+    window.cosmo.queue.onProgress((event) => applyProgressEvent(set, event));
     set({ isSubscribed: true });
   },
 
@@ -250,6 +249,7 @@ export const useQueueStore = create<QueueState>((set, get) => ({
     const result = await window.cosmo.queue.moveMany({ itemIds, targetIndex });
     if (result.ok) applySnapshot(set, result.data);
     else set({ error: result.error.message });
+    return result.ok;
   },
 
   updateExportSettings: async (itemId, exportSettings) => {

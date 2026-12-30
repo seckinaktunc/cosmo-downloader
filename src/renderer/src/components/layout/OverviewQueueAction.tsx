@@ -4,14 +4,16 @@ import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { useUiStore } from '@renderer/stores/uiStore';
-import { matchingQueueItem } from '@renderer/lib/playlistQueue';
-import type { DownloadHistoryEntry, QueueItem, VideoMetadata } from '@shared/types';
+import { matchingPlaylistTrack, matchingQueueItem } from '@renderer/lib/playlistQueue';
+import type { ExportSettings, DownloadHistoryEntry, QueueItem, VideoMetadata } from '@shared/types';
 import { Button } from '../ui/Button';
 import { ButtonGroup } from '../ui/ButtonGroup';
 import { MediaActions } from '../ui/MediaActions';
 
 type OverviewQueueActionProps = {
   metadata: VideoMetadata;
+  exportSettings: ExportSettings;
+  track?: { playlist: VideoMetadata; index: number };
   entry?: DownloadHistoryEntry;
   queueItem?: QueueItem;
   addTrack?: () => void;
@@ -19,19 +21,30 @@ type OverviewQueueActionProps = {
 
 export function OverviewQueueAction({
   metadata,
+  exportSettings,
+  track,
   entry,
   queueItem,
   addTrack
 }: OverviewQueueActionProps): React.JSX.Element | null {
   const { t } = useTranslation();
   const settings = useSettingsStore((state) => state.settings);
-  const queued = useQueueStore((state) =>
-    matchingQueueItem(
-      state.items,
+  function resolveQueued(items: QueueItem[]): QueueItem | undefined {
+    if (!settings) return;
+    if (track)
+      return matchingPlaylistTrack(items, track.playlist, track.index, {
+        settings,
+        exportSettings
+      });
+    return matchingQueueItem(
+      items,
       metadata,
-      queueItem?.id ?? (entry?.status === 'started' ? entry.queueItemId : undefined)
-    )
-  );
+      queueItem?.id ?? (entry?.status === 'started' ? entry.queueItemId : undefined),
+      entry ?? { settings, exportSettings },
+      'remove'
+    );
+  }
+  const queued = useQueueStore((state) => resolveQueued(state.items));
   const [pending, setPending] = useState<'add' | 'remove'>();
   const [error, setError] = useState<string>();
 
@@ -42,7 +55,8 @@ export function OverviewQueueAction({
     try {
       const queue = useQueueStore.getState();
       if (action === 'remove') {
-        if (queued && queued.status !== 'active') await queue.remove(queued.id);
+        if (queued && queued.status !== 'active' && resolveQueued(queue.items) === queued)
+          await queue.remove(queued.id);
       } else if (addTrack) {
         addTrack();
         return;

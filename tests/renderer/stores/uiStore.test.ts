@@ -303,7 +303,6 @@ describe('useUiStore per-video export settings', () => {
         expect(isTrimActive(exportSettings, duration)).toBe(false);
         const request = { settings: defaults, metadata: source, exportSettings };
         expect(requestRules[IPC_CHANNELS.queue.add](request)).toBe(true);
-        expect(requestRules[IPC_CHANNELS.download.start](request)).toBe(true);
         expect(
           requestRules[IPC_CHANNELS.history.recordFetch]({ ...request, status: 'fetched' })
         ).toBe(true);

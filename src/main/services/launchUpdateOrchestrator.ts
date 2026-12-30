@@ -1,9 +1,11 @@
 import log from 'electron-log/main';
 import type { UpdateState, IpcResult } from '../../shared/types';
+import { redactLog } from './diagnostics';
 
 export const CHECK_TIMEOUT_MS = 10_000;
 export const PROGRESS_STALL_MS = 30_000;
 export const ERROR_AUTO_CLOSE_DELAY_MS = 3_000;
+const INSTALL_TIMEOUT_MS = 15_000;
 
 export type OrchestratorOutcome =
   'no-update' | 'continued-without-update' | 'installing' | 'failed';
@@ -26,6 +28,8 @@ export type UpdateServiceLike = {
 export type LaunchUpdateOrchestratorOptions = {
   updateService: UpdateServiceLike;
   createSplash: () => SplashHandle;
+  onBeforeQuit: (listener: () => void) => () => void;
+  installTimeoutMs?: number;
   checkTimeoutMs?: number;
   progressStallMs?: number;
   errorAutoCloseDelayMs?: number;
@@ -51,9 +55,14 @@ export function runLaunchUpdateCheck(
   let splash: SplashHandle | null = null;
   let resolved = false;
   let checkTimer: NodeJS.Timeout | null = null;
+  let installTimer: NodeJS.Timeout | null = null;
+  let removeQuitListener: (() => void) | undefined;
+  let installing = false;
   let stallTimer: NodeJS.Timeout | null = null;
   let autoCloseTimer: NodeJS.Timeout | null = null;
   let retryAttempted = false;
+  let awaitingDownload = false;
+  let downloadFailed = false;
   let lastTransferred = -1;
   let unsubscribe: (() => void) | null = null;
 
@@ -76,6 +85,8 @@ export function runLaunchUpdateCheck(
     }
     resolved = true;
     clearAllTimers();
+    installTimer = clearTimer(installTimer);
+    removeQuitListener?.();
     if (unsubscribe) {
       unsubscribe();
       unsubscribe = null;
@@ -89,7 +100,7 @@ export function runLaunchUpdateCheck(
   const armStallTimer = (): void => {
     stallTimer = clearTimer(stallTimer);
     stallTimer = setTimeout(() => {
-      if (splash != null) {
+      if (splash != null && !splash.isDestroyed()) {
         splash.sendShowContinueLink();
       }
     }, progressStallMs);
@@ -103,11 +114,16 @@ export function runLaunchUpdateCheck(
   };
 
   const handleAvailable = async (): Promise<void> => {
+    if (splash) return;
     checkTimer = clearTimer(checkTimer);
     ensureSplash();
     armStallTimer();
-    const result = await options.updateService.download();
-    if (!result.ok) {
+    // The updater can publish an error and reject the same request. Do not
+    // count the second signal as a failure of an already-running retry.
+    awaitingDownload = true;
+    const result = await options.updateService.download().catch(() => ({ ok: false }));
+    awaitingDownload = false;
+    if ((!result.ok || downloadFailed) && !resolved && !installing) {
       await handleDownloadError();
     }
   };
@@ -121,20 +137,31 @@ export function runLaunchUpdateCheck(
   };
 
   const handleDownloaded = (): void => {
-    const installResult = options.updateService.install();
-    if (!installResult.ok) {
-      log.error(
-        '[launch-update] install() refused:',
-        installResult.error?.message ?? 'unknown reason'
-      );
+    // quitAndInstall returns void. It can emit an error synchronously or fail
+    // to quit later, including before downloadUpdate has finished resolving.
+    installing = true;
+    clearAllTimers();
+    removeQuitListener = options.onBeforeQuit(() => finish('installing'));
+    installTimer = setTimeout(() => {
+      log.error('[launch-update] installer did not initiate quit');
       finish('failed');
-      return;
+    }, options.installTimeoutMs ?? INSTALL_TIMEOUT_MS);
+    try {
+      const result = options.updateService.install();
+      if (!result.ok) {
+        log.error('[launch-update] install refused', redactLog(result.error?.message ?? ''));
+        finish('failed');
+      }
+    } catch (error) {
+      log.error('[launch-update] install failed', redactLog(String(error)));
+      finish('failed');
     }
-    finish('installing');
   };
 
   const scheduleAutoClose = (): void => {
-    if (splash != null) {
+    if (resolved || installing || autoCloseTimer) return;
+    stallTimer = clearTimer(stallTimer);
+    if (splash != null && !splash.isDestroyed()) {
       splash.sendAutoCloseSoon(errorAutoCloseDelayMs);
     }
     autoCloseTimer = setTimeout(() => {
@@ -149,10 +176,10 @@ export function runLaunchUpdateCheck(
     }
 
     retryAttempted = true;
-    if (splash != null) {
+    if (splash != null && !splash.isDestroyed()) {
       splash.sendShowContinueLink();
     }
-    const result = await options.updateService.retryDownload();
+    const result = await options.updateService.retryDownload().catch(() => ({ ok: false }));
     if (!result.ok) {
       scheduleAutoClose();
     }
@@ -160,6 +187,10 @@ export function runLaunchUpdateCheck(
 
   const onState = (state: UpdateState): void => {
     if (resolved) {
+      return;
+    }
+    if (installing) {
+      if (state.status === 'error') finish('failed');
       return;
     }
 
@@ -179,7 +210,9 @@ export function runLaunchUpdateCheck(
         finish('no-update');
         break;
       case 'error':
-        void handleDownloadError();
+        if (awaitingDownload) downloadFailed = true;
+        else if (splash) void handleDownloadError();
+        else finish('no-update');
         break;
       default:
         break;
@@ -198,13 +231,15 @@ export function runLaunchUpdateCheck(
     .then((result) => {
       // An unavailable feed can return without publishing any state event.
       if (
+        !installing &&
         !splash &&
         (!result.ok || ['idle', 'unavailable', 'not_available'].includes(result.data.status))
       )
         finish('no-update');
     })
     .catch((error) => {
-      log.error('[launch-update] checkOnLaunch threw:', error);
+      if (installing || resolved) return;
+      log.error('[launch-update] checkOnLaunch threw:', redactLog(String(error)));
       finish('no-update');
     });
 

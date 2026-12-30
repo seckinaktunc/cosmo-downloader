@@ -61,6 +61,7 @@ export function summarizeTransfers(transfers: ActiveTransfer[]): {
   let knownSizes = true;
   let knownTimes = true;
   let knownPercent = false;
+  let indeterminate = false;
   let processing = true;
   let preparing = true;
   for (const transfer of transfers) {
@@ -80,7 +81,7 @@ export function summarizeTransfers(transfers: ActiveTransfer[]): {
     if (value != null && Number.isFinite(value)) {
       knownPercent = true;
       percent += value;
-    }
+    } else if (stage !== 'preparing') indeterminate = true;
     if (size && size > 0 && value != null && Number.isFinite(value)) {
       bytes += size;
       weightedPercent += value * size;
@@ -90,11 +91,12 @@ export function summarizeTransfers(transfers: ActiveTransfer[]): {
   // Use one equal share per item if any transfer has an unknown size.
   return {
     stage: processing ? 'processing' : preparing ? 'preparing' : 'downloading',
-    percentage: knownPercent
-      ? knownSizes
-        ? weightedPercent / bytes
-        : percent / transfers.length
-      : undefined,
+    percentage:
+      knownPercent && !indeterminate
+        ? knownSizes
+          ? weightedPercent / bytes
+          : percent / transfers.length
+        : undefined,
     speed: speed > 0 ? formatRate(speed) : undefined,
     eta: knownTimes && transfers.length ? (longest ? formatDuration(longest) : '00:00') : undefined
   };

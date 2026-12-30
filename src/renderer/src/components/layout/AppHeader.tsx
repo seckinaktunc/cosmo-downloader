@@ -57,7 +57,7 @@ export default function AppHeader(): React.JSX.Element {
           icon={settings?.compactMode ? 'expanded' : 'compact'}
           size="icon"
           variant="ghost"
-          tooltip="Compact mode"
+          tooltip={t('actions.compactMode')}
           aria-label={t('actions.compactMode')}
           aria-pressed={settings?.compactMode ?? false}
           disabled={!settings}

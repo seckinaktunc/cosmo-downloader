@@ -1,4 +1,5 @@
-import { Fragment, useState, type ComponentPropsWithRef, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { visibleQueueRows, type QueueViewport } from '@renderer/lib/queueWindow';
 import { createPortal } from 'react-dom';
 import {
@@ -9,6 +10,7 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  type Announcements,
   type Modifier
 } from '@dnd-kit/core';
 import {
@@ -29,6 +31,7 @@ export type SortableRow = {
 };
 
 type SortableItemProps = {
+  roleDescription: string;
   id: string;
   index: number;
   total: number;
@@ -37,6 +40,7 @@ type SortableItemProps = {
 };
 
 function SortableItem({
+  roleDescription,
   id,
   index,
   total,
@@ -44,7 +48,7 @@ function SortableItem({
   children
 }: SortableItemProps): React.JSX.Element {
   const { setNodeRef, setActivatorNodeRef, attributes, listeners, transform, transition } =
-    useSortable({ id });
+    useSortable({ id, attributes: { roleDescription } });
   return (
     <div
       ref={setNodeRef}
@@ -69,7 +73,7 @@ type SortableProps<T> = {
   selectedIds: Set<string>;
   canMove: (item: T) => boolean;
   previewMove: (items: T[], ids: string[], target: number) => T[] | null;
-  onMove: (ids: string[], target: number) => Promise<void>;
+  onMove: (ids: string[], target: number) => Promise<boolean>;
   children: (item: T, index: number, sortable: SortableRow) => ReactNode;
 };
 
@@ -85,6 +89,9 @@ export function Sortable<T extends { id: string }>({
   onMove,
   children
 }: SortableProps<T>): React.JSX.Element {
+  const { t } = useTranslation();
+  const roleDescription = t('queue.drag.role');
+  const dropPosition = useRef(0);
   const [drag, setDrag] = useState<Drag | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -95,6 +102,28 @@ export function Sortable<T extends { id: string }>({
     })
   );
   const movable = items.filter(canMove).map((item) => item.id);
+  const movingIds = (id: string): string[] =>
+    selectedIds.has(id) ? movable.filter((key) => selectedIds.has(key)) : [id];
+  const announcements: Announcements = {
+    onDragStart: ({ active }) =>
+      t('queue.drag.start', {
+        quantity: movingIds(String(active.id)).length,
+        position: items.findIndex((item) => item.id === active.id) + 1,
+        total: items.length
+      }),
+    onDragOver: ({ active, over }) => {
+      if (!over || !drag || (over.id === active.id && drag.over === active.id)) return;
+      const index = items.findIndex((item) => item.id === over.id);
+      const next = previewMove(items, drag.ids, index);
+      if (!next) return;
+      return t('queue.drag.move', {
+        position: next.findIndex((item) => item.id === active.id) + 1,
+        total: items.length
+      });
+    },
+    onDragEnd: () => t('queue.drag.drop', { position: dropPosition.current, total: items.length }),
+    onDragCancel: () => t('queue.drag.cancel')
+  };
   const activeIndex = items.findIndex((item) => item.id === drag?.id);
   const target = items.findIndex((item) => item.id === drag?.over);
   const preview = drag && previewMove(items, drag.ids, target);
@@ -126,12 +155,16 @@ export function Sortable<T extends { id: string }>({
 
   return (
     <DndContext
+      accessibility={{
+        announcements,
+        screenReaderInstructions: { draggable: t('queue.drag.instructions') }
+      }}
       sensors={sensors}
       modifiers={[vertical]}
       collisionDetection={closestCenter}
       onDragStart={({ active }) => {
         const id = String(active.id);
-        const ids = selectedIds.has(id) ? movable.filter((key) => selectedIds.has(key)) : [id];
+        const ids = movingIds(id);
         setDrag({ id, ids, over: id });
       }}
       onDragOver={({ over }) => {
@@ -140,10 +173,11 @@ export function Sortable<T extends { id: string }>({
       cancelDrop={async ({ over }) => {
         if (!drag || !over || drag.ids.includes(String(over.id))) return true;
         const index = items.findIndex((item) => item.id === over.id);
-        if (!previewMove(items, drag.ids, index)) return true;
+        const next = previewMove(items, drag.ids, index);
+        if (!next) return true;
+        dropPosition.current = next.findIndex((item) => item.id === drag.id) + 1;
         // Wait for the new order before dnd-kit measures the drop animation's destination.
-        await onMove(drag.ids, index);
-        return false;
+        return !(await onMove(drag.ids, index));
       }}
       onDragCancel={() => setDrag(null)}
       onDragEnd={() => setDrag(null)}
@@ -157,6 +191,7 @@ export function Sortable<T extends { id: string }>({
               {gap > 0 && <div aria-hidden="true" style={{ height: gap * viewport.height }} />}
               {canMove(item) && movable.length > 1 ? (
                 <SortableItem
+                  roleDescription={roleDescription}
                   id={item.id}
                   index={index}
                   total={items.length}

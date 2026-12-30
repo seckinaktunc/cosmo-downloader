@@ -110,6 +110,15 @@ export class TransferEstimates {
       sample.input = progress;
       if (progress.percentage != null && Number.isFinite(progress.percentage)) {
         sample.percentage = Math.min(100, Math.max(sample.percentage ?? 0, progress.percentage));
+      } else if (
+        (progress.stage === 'downloading' &&
+          (progress.downloadedBytes ?? 0) > 0 &&
+          !progress.totalBytes) ||
+        (progress.stage === 'processing' && sample.percentage === 0)
+      ) {
+        // A preparation zero or a completed first stream cannot describe an
+        // ongoing transfer whose total is unavailable.
+        sample.percentage = undefined;
       }
       const speed = sample.speed.update(
         fresh && progress.stage === 'downloading'

@@ -127,6 +127,25 @@ beforeEach(() => {
   });
 });
 
+describe('useQueueStore keyboard reordering', () => {
+  it('reports cancellation on rejection and success only for an applied move', async () => {
+    const items = [queueItem('a', 'pending'), queueItem('b', 'pending')];
+    installQueueMock({ items, paused: true });
+    const store = useQueueStore.getState();
+    await store.load();
+    vi.mocked(window.cosmo.queue.moveMany)
+      .mockResolvedValueOnce({
+        ok: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Unavailable' }
+      })
+      .mockResolvedValueOnce(ok({ items: [items[1], items[0]], paused: true }));
+    expect(await store.moveMany(['a'], 1)).toBe(false);
+    expect(useQueueStore.getState().items).toEqual(items);
+    expect(await store.moveMany(['a'], 1)).toBe(true);
+    expect(useQueueStore.getState().items).toEqual([items[1], items[0]]);
+  });
+});
+
 describe('useQueueStore duplicate handling', () => {
   it('leaves the queue untouched and returns no item after skipping a duplicate', async () => {
     const existing = queueItem('existing', 'pending');
@@ -147,6 +166,53 @@ describe('useQueueStore duplicate handling', () => {
 });
 
 describe('useQueueStore export edits', () => {
+  it('keeps the last accepted settings after a newer save and reload both fail', async () => {
+    const one = queueItem('first', 'pending');
+    const two = queueItem('second', 'pending');
+    installQueueMock({ items: [one, two], paused: true });
+    const store = useQueueStore.getState();
+    await store.load();
+    useUiStore.getState().setActiveExportTarget({ type: 'queue', itemId: one.id });
+    const accepted = { ...one.exportSettings, outputFormat: 'mp3' as const };
+    const response = Promise.withResolvers<IpcResult<typeof one.exportSettings>>();
+    vi.mocked(window.cosmo.queue.updateExportSettings)
+      .mockReturnValueOnce(response.promise)
+      .mockRejectedValueOnce(new Error('Offline'));
+    vi.mocked(window.cosmo.queue.get).mockRejectedValueOnce(new Error('Offline'));
+    const first = store.updateExportSettings(one.id, accepted);
+    const second = store.updateExportSettings(one.id, {
+      ...one.exportSettings,
+      outputFormat: 'webm'
+    });
+    expect(useQueueStore.getState().items[0].exportSettings.outputFormat).toBe('webm');
+    const starting = store.start();
+    useUiStore.getState().setActiveExportTarget({ type: 'queue', itemId: two.id });
+    await Promise.resolve();
+    response.resolve(ok(accepted));
+    await Promise.all([first, second, starting]);
+    expect(window.cosmo.queue.start).not.toHaveBeenCalled();
+    expect(useQueueStore.getState().items[0].exportSettings).toEqual(accepted);
+    expect(useQueueStore.getState().items[1]).toEqual(two);
+    expect(useUiStore.getState().activeExportTarget).toEqual({ type: 'queue', itemId: two.id });
+    expect(useQueueStore.getState().error).toBeDefined();
+  });
+
+  it('does not reinsert a removed item on a delayed edit reply', async () => {
+    const row = queueItem('pending', 'pending');
+    installQueueMock({ items: [row], paused: true });
+    const store = useQueueStore.getState();
+    await store.load();
+    const response = Promise.withResolvers<IpcResult<typeof row.exportSettings>>();
+    vi.mocked(window.cosmo.queue.updateExportSettings).mockReturnValueOnce(response.promise);
+    const edit = store.updateExportSettings(row.id, row.exportSettings);
+    vi.mocked(window.cosmo.queue.remove).mockResolvedValueOnce(ok({ items: [], paused: true }));
+    await store.remove(row.id);
+    response.resolve(ok(row.exportSettings));
+    await edit;
+    expect(useQueueStore.getState().items).toEqual([]);
+    expect(await store.flushExportSettingsSaves()).toBe(true);
+  });
+
   it('blocks starts and retries waiting on a rejected edit, including during rollback', async () => {
     const item = queueItem('edited', 'pending');
     const snapshot = { items: [item], paused: true };
@@ -270,6 +336,36 @@ describe('useQueueStore playlist additions', () => {
 });
 
 describe('useQueueStore runtime progress', () => {
+  it('hydrates active progress without overriding newer updates received before the read', async () => {
+    const one = queueItem('one', 'active');
+    const two = queueItem('two', 'active');
+    const progress: DownloadProgress = { stage: 'downloading', stageLabel: '', percentage: 25 };
+    const mock = installQueueMock({
+      items: [one, two],
+      paused: false,
+      progressById: { one: progress, two: progress }
+    });
+    const store = useQueueStore.getState();
+    const loading = store.load();
+    store.subscribe();
+    mock.emitProgress({
+      itemId: two.id,
+      progress: { ...progress, percentage: 75 },
+      cleared: false,
+      updatedAt: two.updatedAt
+    });
+    await loading;
+    expect(useQueueStore.getState().progressById).toEqual({
+      one: progress,
+      two: { ...progress, percentage: 75 }
+    });
+    const reloading = store.load();
+    mock.emitSnapshot({ items: [], paused: true });
+    await reloading;
+    expect(useQueueStore.getState().items).toEqual([]);
+    expect(useQueueStore.getState().progressById).toEqual({});
+  });
+
   it('reads the run counter from snapshots and forwards only the IDs that were confirmed', async () => {
     const active = queueItem('transfer', 'active');
     const snapshot = {

@@ -78,17 +78,31 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ error: undefined });
     const result = await window.cosmo.settings.reset();
     if (!result.ok) {
+      const [current, library] = await Promise.all([
+        window.cosmo.settings.get(),
+        window.cosmo.settings.getExportPreferences()
+      ]);
+      if (library.ok)
+        useUiStore.setState({ exportPreferences: library.data, exportPreferencesError: false });
+      if (current.ok) {
+        const settings = current.data;
+        set({
+          settings,
+          restartRequired: get().initialHardwareAcceleration !== settings.hardwareAcceleration
+        });
+        await changeInterfaceLanguage(settings.interfaceLanguage);
+      }
       set({ error: result.error.message });
       return false;
     }
     const { settings, exportPreferences } = result.data;
     useUiStore.setState({ exportPreferences, exportPreferencesError: false });
-    await changeInterfaceLanguage(settings.interfaceLanguage);
     set({
       settings,
       error: undefined,
       restartRequired: get().initialHardwareAcceleration !== settings.hardwareAcceleration
     });
+    await changeInterfaceLanguage(settings.interfaceLanguage);
     await get().refreshCacheSummary();
     return true;
   },
@@ -102,16 +116,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
 
     const initialHardwareAcceleration = get().initialHardwareAcceleration;
-    if (update.interfaceLanguage != null) {
-      await changeInterfaceLanguage(result.data.interfaceLanguage);
-    }
-
     set({
       settings: result.data,
       restartRequired:
         initialHardwareAcceleration != null &&
         result.data.hardwareAcceleration !== initialHardwareAcceleration
     });
+    if (update.interfaceLanguage != null)
+      await changeInterfaceLanguage(result.data.interfaceLanguage);
     if (update.cacheLimitMb != null) await get().refreshCacheSummary();
   },
 

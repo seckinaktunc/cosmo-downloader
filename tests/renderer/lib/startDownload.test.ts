@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { allowQueueItem } from '@main/services/desktopPreferences';
 import { matchingQueueItem } from '@renderer/lib/playlistQueue';
 import { startSelectedDownload } from '@renderer/lib/startDownload';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { createDefaultSettings, DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
@@ -59,7 +58,6 @@ describe('Start with a matching source', () => {
     vi.clearAllMocks();
     useQueueStore.setState(useQueueStore.getInitialState(), true);
     useHistoryStore.setState(useHistoryStore.getInitialState(), true);
-    useDownloadStore.setState(useDownloadStore.getInitialState(), true);
   });
 
   it.each([

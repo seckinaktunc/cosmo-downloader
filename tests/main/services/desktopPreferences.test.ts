@@ -158,6 +158,17 @@ describe('desktop activity', () => {
     desktop.setActive(0);
     expect(window.setProgressBar).not.toHaveBeenCalled();
   });
+
+  it('replaces the initial taskbar zero when one active transfer lacks a total', () => {
+    desktop.setActive(2);
+    const downloading = { stage: 'downloading', stageLabel: '' } as const;
+    desktop.report(queueItem(), { ...downloading, percentage: 0 });
+    desktop.report(queueItem('two'), { ...downloading, percentage: 60 });
+    desktop.report(queueItem(), { ...downloading, downloadedBytes: 128 });
+    expect(window.setProgressBar).toHaveBeenLastCalledWith(2);
+    desktop.report(queueItem(), { ...downloading, percentage: 20 });
+    expect(window.setProgressBar).toHaveBeenLastCalledWith(0.4);
+  });
 });
 
 describe('desktop notifications', () => {

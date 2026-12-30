@@ -17,6 +17,9 @@ import en from '../../renderer/src/i18n/en_US.json';
 import tr from '../../renderer/src/i18n/tr_TR.json';
 import zh from '../../renderer/src/i18n/zh_CN.json';
 
+// Electron uses values above one for indeterminate taskbar progress.
+const INDETERMINATE_PROGRESS = 2;
+
 function messages(settings: AppSettings): typeof en {
   return settings.interfaceLanguage === 'tr_TR'
     ? tr
@@ -167,18 +170,21 @@ export class DesktopPreferences {
     const progress =
       !this.active || !this.settings().taskbarProgress
         ? -1
-        : values.length
+        : values.length && !values.includes(INDETERMINATE_PROGRESS)
           ? values.reduce((sum, value) => sum + value, 0) / values.length
-          : 2;
+          : INDETERMINATE_PROGRESS;
     this.window.setProgressBar(progress);
   }
 
   report(item: QueueItem, progress: DownloadProgress): void {
     const { stage, percentage } = progress;
     if (stage !== 'completed' && stage !== 'failed' && stage !== 'cancelled') {
-      if (percentage != null && Number.isFinite(percentage)) {
-        this.progress.set(item.id, Math.max(0, Math.min(1, percentage / 100)));
-      }
+      this.progress.set(
+        item.id,
+        percentage != null && Number.isFinite(percentage)
+          ? Math.max(0, Math.min(1, percentage / 100))
+          : INDETERMINATE_PROGRESS
+      );
       this.refreshProgress();
       return;
     }

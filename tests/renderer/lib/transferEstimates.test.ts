@@ -8,7 +8,8 @@ import {
 } from '@renderer/lib/downloadProgress';
 import { TransferEstimates } from '@renderer/lib/transferEstimates';
 import { activeTransfers } from '@renderer/hooks/useActiveTransfers';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
+import { useQueueStore } from '@renderer/stores/queueStore';
+import { createDefaultSettings, DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
 
 function transfer(id: string, fields: Partial<DownloadProgress>): ActiveTransfer {
   return {
@@ -30,6 +31,37 @@ describe('TransferEstimates', () => {
   ): ReturnType<typeof summarizeTransfers> {
     return summarizeTransfers(estimates.update([transfer('a', fields)], now));
   }
+
+  it('drops a placeholder zero on the first chunk with no total and restores measured progress', () => {
+    sample(0, { percentage: 0 });
+    expect(sample(100, { downloadedBytes: 100, speed: '3 MB/s' })).toMatchObject({
+      percentage: undefined,
+      stage: 'downloading',
+      speed: '3.0 MB/s'
+    });
+    expect(
+      sample(200, { percentage: 0, downloadedBytes: 101, totalBytes: 1_000_000 }).percentage
+    ).toBe(0);
+    expect(
+      sample(300, { percentage: 50, downloadedBytes: 500_000, totalBytes: 1_000_000 }).percentage
+    ).toBe(50);
+    expect(sample(400, { downloadedBytes: 500_001 }).percentage).toBeUndefined();
+    expect(sample(500, { percentage: 100 }).percentage).toBe(100);
+    sample(600, { stage: 'processing', percentage: 0 });
+    expect(sample(700, { stage: 'processing' }).percentage).toBeUndefined();
+  });
+
+  it('keeps mixed batches indeterminate without losing per-transfer percentages or rates', () => {
+    const active = estimates.update(
+      [
+        transfer('a', { percentage: 50, speed: '1 MB/s' }),
+        transfer('b', { downloadedBytes: 100, speed: '2 MB/s' })
+      ],
+      100
+    );
+    expect(summarizeTransfers(active)).toMatchObject({ percentage: undefined, speed: '3.0 MB/s' });
+    expect(summarizeTransfers([active[0]]).percentage).toBe(50);
+  });
 
   it('keeps percentages live and limits speed to two changes per second and ETA to one', () => {
     sample(0, { percentage: 1, speed: '10 MB/s', eta: '00:30' });
@@ -235,20 +267,41 @@ describe('TransferEstimates', () => {
 
 it('shares one active clock between consumers and stops it while idle or detached', () => {
   vi.useFakeTimers();
-  const before = useDownloadStore.getState();
+  const before = useQueueStore.getState();
   const button = vi.fn();
   const card = vi.fn();
   const detachButton = activeTransfers.subscribe(button);
   const detachCard = activeTransfers.subscribe(card);
   const start = (): void =>
-    useDownloadStore.setState({
-      stage: 'downloading',
-      progress: {
-        stage: 'downloading',
-        stageLabel: 'Downloading',
-        speed: '10 MB/s',
-        eta: '00:50',
-        percentage: 10
+    useQueueStore.setState({
+      items: [
+        {
+          id: 'first',
+          status: 'active',
+          metadata: {
+            requestId: 'preview',
+            url: 'https://example.invalid/1',
+            title: 'First',
+            containers: [],
+            formats: [],
+            videoCodecs: [],
+            audioCodecs: [],
+            fpsOptions: []
+          },
+          exportSettings: DEFAULT_EXPORT_SETTINGS,
+          settings: createDefaultSettings('/downloads'),
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z'
+        }
+      ],
+      progressById: {
+        first: {
+          stage: 'downloading',
+          stageLabel: 'Downloading',
+          speed: '10 MB/s',
+          eta: '00:50',
+          percentage: 10
+        }
       }
     });
   try {
@@ -267,7 +320,7 @@ it('shares one active clock between consumers and stops it while idle or detache
       percentage: 10
     });
     expect(button.mock.calls).toEqual(card.mock.calls);
-    useDownloadStore.getState().reset();
+    useQueueStore.setState({ items: [], progressById: {} });
     expect(activeTransfers.getSnapshot()).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
     start();
@@ -279,7 +332,7 @@ it('shares one active clock between consumers and stops it while idle or detache
   } finally {
     detachButton();
     detachCard();
-    useDownloadStore.setState(before, true);
+    useQueueStore.setState(before, true);
     vi.useRealTimers();
   }
 });

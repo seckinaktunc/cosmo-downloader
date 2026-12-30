@@ -5,13 +5,11 @@ import { shell, webContents } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppSettings,
-  DownloadProgress,
   ExportSettings,
   HistoryVisibility,
   QueueItem,
   VideoMetadata
 } from '@shared/types';
-import type { DownloadService } from '@main/services/downloadService';
 import { HistoryService } from '@main/services/historyService';
 
 vi.mock('electron', () => ({
@@ -124,14 +122,16 @@ describe('HistoryService', () => {
       metadata: metadata('existing'),
       exportSettings,
       settings,
-      status: 'fetched'
+      status: 'fetched',
+      logPath: 'fetch.log'
     });
     enabled = false;
     service.recordFetch({
       metadata: metadata('private'),
       exportSettings,
       settings,
-      status: 'fetched'
+      status: 'fetched',
+      logPath: 'fetch.log'
     });
     const started = service.addStarted({ ...queueItem('private'), historyEntryId: previous.id });
     await service.update(started.id, 'completed', { outputPath: 'private.mp4' });
@@ -148,7 +148,8 @@ describe('HistoryService', () => {
       metadata: metadata('older'),
       exportSettings,
       settings,
-      status: 'fetched'
+      status: 'fetched',
+      logPath: 'fetch.log'
     });
     previous.createdAt = '2026-01-01T00:00:00Z';
     active.createdAt = previous.createdAt;
@@ -156,7 +157,8 @@ describe('HistoryService', () => {
       metadata: metadata('new'),
       exportSettings,
       settings,
-      status: 'fetched'
+      status: 'fetched',
+      logPath: 'fetch.log'
     });
     recent.createdAt = '2026-01-29T00:00:00Z';
     const time = Date.parse('2026-02-01T00:00:00Z');
@@ -166,25 +168,6 @@ describe('HistoryService', () => {
     expect(service.get()).toEqual([recent, active]);
   });
 
-  it('restores a retryable history row if preflight cannot be persisted', async () => {
-    const { service } = createHistoryService();
-    const prior = service.recordFetch({
-      metadata: metadata('recover'),
-      exportSettings,
-      settings,
-      status: 'fetched',
-      logPath: 'fetch.log'
-    });
-    const original = { ...prior };
-    await service.dispose();
-    vi.spyOn(service['persistence'], 'flushNow').mockRejectedValueOnce(Error('disk full'));
-    const downloader = { isActive: vi.fn(() => false), start: vi.fn() };
-    expect(await service.startDownload({} as never, downloader, prior.id)).toMatchObject({
-      ok: false
-    });
-    expect(downloader.start).not.toHaveBeenCalled();
-    expect(service.find(prior.id)).toMatchObject(original);
-  });
   it('preserves a playlist in history when a child starts and after reloading', async () => {
     const { service, filePath } = createHistoryService();
     const playlist = { entries: [{ id: '1', url: 'https://example.com/child', title: 'One' }] };
@@ -196,11 +179,6 @@ describe('HistoryService', () => {
       logPath: '/logs/collection.log'
     });
     expect(service.findReusableFetchedByRequestId(parent.metadata.requestId)).toBeUndefined();
-    const downloader = { isActive: vi.fn(() => false), start: vi.fn() };
-    expect(await service.startDownload({} as never, downloader, parent.id)).toMatchObject({
-      ok: false
-    });
-    expect(downloader.start).not.toHaveBeenCalled();
     const child = service.addStarted({ ...queueItem('child'), historyEntryId: parent.id });
     expect(child.id).not.toBe(parent.id);
     await service.dispose();
@@ -320,7 +298,15 @@ describe('HistoryService', () => {
   it('broadcasts visible counts on live status updates and filter changes', async () => {
     const send = vi.fn();
     const contents = { isDestroyed: () => false, send } as unknown as Electron.WebContents;
-    vi.mocked(webContents.getAllWebContents).mockReturnValue([contents]);
+    vi.mocked(webContents.getAllWebContents).mockReturnValue([
+      {
+        isDestroyed: () => false,
+        send: () => {
+          throw Error('closed');
+        }
+      } as unknown as Electron.WebContents,
+      contents
+    ]);
     try {
       const visibility = { downloaded: false, fetched: true, failed: true, cancelled: false };
       const { service } = createHistoryService(undefined, () => visibility);
@@ -423,93 +409,6 @@ describe('HistoryService', () => {
     expect(reusedEntry.queueItemId).toBe('queued');
     expect(reusedEntry.logPath).toBeUndefined();
     expect(service.get()).toHaveLength(1);
-  });
-
-  it('reuses the same entry id for direct history downloads and marks it started immediately', async () => {
-    let emitProgress: ((progress: DownloadProgress) => void) | undefined;
-    let resolveDownload: ((value: { ok: true; data: DownloadProgress }) => void) | undefined;
-    const downloadService = {
-      isActive: vi.fn(() => false),
-      start: vi.fn().mockImplementation(
-        async (
-          _sender,
-          _request,
-          options?: { onProgress?: (progress: DownloadProgress) => void }
-        ) =>
-          new Promise((resolve) => {
-            emitProgress = options?.onProgress;
-            resolveDownload = resolve;
-          })
-      )
-    } as unknown as Pick<DownloadService, 'isActive' | 'start'>;
-    const { service } = createHistoryService();
-    const entry = service.recordFetch({
-      metadata: metadata('direct-history'),
-      exportSettings,
-      settings,
-      status: 'fetched',
-      logPath: '/logs/fetched.log'
-    });
-
-    const resultPromise = service.startDownload(
-      { isDestroyed: () => false } as never,
-      downloadService,
-      entry.id
-    );
-
-    await vi.waitFor(() => {
-      expect(service.find(entry.id)?.status).toBe('started');
-    });
-    await vi.waitFor(() => {
-      expect(emitProgress).toBeTypeOf('function');
-    });
-
-    emitProgress?.({
-      stage: 'downloading',
-      stageLabel: 'Downloading',
-      percentage: 25,
-      logPath: '/logs/direct-history.log'
-    });
-    await vi.waitFor(() => {
-      expect(service.find(entry.id)?.logPath).toBe('/logs/direct-history.log');
-    });
-
-    resolveDownload?.({
-      ok: true,
-      data: {
-        stage: 'completed',
-        stageLabel: 'Completed',
-        percentage: 100,
-        outputPath: '/downloads/direct-history.mp4',
-        logPath: '/logs/direct-history.log'
-      }
-    });
-
-    const result = await resultPromise;
-
-    expect(result.ok).toBe(true);
-    expect(service.find(entry.id)?.status).toBe('completed');
-    expect(service.find(entry.id)?.outputPath).toBe('/downloads/direct-history.mp4');
-    expect(service.get()).toHaveLength(1);
-  });
-
-  it('rejects direct history downloads for non-startable statuses', async () => {
-    const { service } = createHistoryService();
-    const entry = service.addStarted(queueItem('completed'));
-    await service.update(entry.id, 'completed', { outputPath: '/downloads/completed.mp4' });
-    const downloadService = {
-      isActive: vi.fn(() => false),
-      start: vi.fn()
-    } as unknown as Pick<DownloadService, 'isActive' | 'start'>;
-
-    const result = await service.startDownload(
-      { isDestroyed: () => false } as never,
-      downloadService,
-      entry.id
-    );
-
-    expect(result.ok).toBe(false);
-    expect(downloadService.start).not.toHaveBeenCalled();
   });
 
   it('trims the oldest entries after live transfers settle when the limit is exceeded', async () => {

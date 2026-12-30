@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -33,10 +33,55 @@ afterEach(() => {
   }
 });
 
+it.each([false, true])(
+  'applies sparse sibling changes in order even if the first save fails (%s)',
+  async (failFirst) => {
+    const path = createTempSettingsPath();
+    const service = new SettingsService(path);
+    const initial = await service.update({ historyVisibility: { failed: true, cancelled: true } });
+    if (failFirst)
+      vi.spyOn(service['persistence'], 'flushNow').mockRejectedValueOnce(Error('disk full'));
+    const first = service.update({
+      historyVisibility: { failed: false },
+      notifyWhen: { failed: false },
+      preferencesSectionsExpanded: { general: false }
+    });
+    const second = service.update({
+      historyVisibility: { cancelled: false },
+      notifyWhen: { completed: false },
+      preferencesSectionsExpanded: { metadata: false }
+    });
+    if (failFirst) await expect(first).rejects.toThrow('disk full');
+    else await first;
+    const saved = await second;
+    expect(saved.historyVisibility).toEqual({
+      ...initial.historyVisibility,
+      failed: failFirst,
+      cancelled: false
+    });
+    expect(saved.notifyWhen).toEqual({
+      ...initial.notifyWhen,
+      failed: failFirst,
+      completed: false
+    });
+    expect(saved.preferencesSectionsExpanded).toEqual({
+      ...initial.preferencesSectionsExpanded,
+      general: failFirst,
+      metadata: false
+    });
+    await service.dispose();
+    const reopened = new SettingsService(path);
+    expect(reopened.get()).toEqual(saved);
+    await reopened.dispose();
+  }
+);
+
 it('resets preferences and last-used options while retaining custom presets and window state', () => {
   const current = {
     ...createDefaultSettings('/downloads'),
     lastDownloadDirectory: '/recent',
+    maxRecentSearches: 20,
+    removeCompletedItems: false,
     historyLimitItems: 1000,
     historyRetentionDays: 90 as const,
     logRetentionDays: 0 as const,
@@ -56,6 +101,8 @@ it('resets preferences and last-used options while retaining custom presets and 
       ...createDefaultSettings('/downloads'),
       lastAutomaticUpdateCheckAt: current.lastAutomaticUpdateCheckAt,
       lastNotifiedAppVersion: current.lastNotifiedAppVersion,
+      maxRecentSearches: 20,
+      removeCompletedItems: false,
       historyLimitItems: 1000,
       historyRetentionDays: 90,
       logRetentionDays: 0,
@@ -281,6 +328,101 @@ describe('SettingsService persistence', () => {
       await reloaded.dispose();
     }
   );
+
+  it('applies pending restrictions immediately without exposing uncommitted grants or limits', async () => {
+    const filePath = createTempSettingsPath();
+    const service = new SettingsService(filePath);
+    const original = await service.update({ historyLimitItems: 1000 });
+    const granting = service.update({
+      clipboardPrefetchEnabled: true,
+      autoPasteLinks: true,
+      cookiesBrowser: 'firefox',
+      historyLimitItems: 10
+    });
+    await Promise.resolve();
+    expect(service.getCommitted()).toEqual(original);
+    expect(service.get()).toEqual(original);
+    const accepted = await granting;
+    expect(service.get()).toMatchObject({
+      clipboardPrefetchEnabled: true,
+      autoPasteLinks: true,
+      cookiesBrowser: 'firefox',
+      historyLimitItems: 10
+    });
+    // Simulate two IPC requests waiting behind a retention confirmation.
+    const releaseBrowser = service.restrictUntilSaved({ cookiesBrowser: 'chrome' });
+    const releasePaste = service.restrictUntilSaved({ autoPasteLinks: false });
+    expect(service.get()).toMatchObject({
+      clipboardPrefetchEnabled: false,
+      autoPasteLinks: false,
+      cookiesBrowser: 'none'
+    });
+    expect(service.getCommitted()).toEqual(accepted);
+    releaseBrowser();
+    expect(service.get()).toMatchObject({ cookiesBrowser: 'firefox', autoPasteLinks: false });
+    releasePaste();
+    expect(service.get()).toEqual(accepted);
+    const changing = service.update({ cookiesBrowser: 'chrome' });
+    expect(service.get()).toMatchObject({
+      clipboardPrefetchEnabled: false,
+      cookiesBrowser: 'none'
+    });
+    const disabling = service.update({ clipboardPrefetchEnabled: false, cookiesBrowser: 'none' });
+    await changing;
+    expect(service.getCommitted().cookiesBrowser).toBe('chrome');
+    expect(service.get()).toMatchObject({
+      clipboardPrefetchEnabled: false,
+      cookiesBrowser: 'none'
+    });
+    await disabling;
+    await service.dispose();
+    const restored = new SettingsService(filePath);
+    expect(restored.get()).toEqual(service.get());
+    await restored.dispose();
+  });
+
+  it('does not grant a failed opt-in through a concurrent startup save or shutdown', async () => {
+    const filePath = createTempSettingsPath();
+    const service = new SettingsService(filePath);
+    const saved = await service.update({ historyLimitItems: 1000 });
+    vi.spyOn(service['persistence'], 'flushNow').mockRejectedValueOnce(Error('denied'));
+    const grant = service.update({
+      clipboardPrefetchEnabled: true,
+      autoPasteLinks: true,
+      cookiesBrowser: 'chrome',
+      historyLimitItems: 1
+    });
+    const bookkeeping = service.update({ lastNotifiedAppVersion: '1.1.0' });
+    const shutdown = service.dispose();
+    await Promise.resolve();
+    expect(service.get()).toEqual(saved);
+    await expect(grant).rejects.toThrow('denied');
+    const expected = { ...saved, lastNotifiedAppVersion: '1.1.0' };
+    expect(await bookkeeping).toEqual(expected);
+    await shutdown;
+    const restored = new SettingsService(filePath);
+    expect(restored.get()).toEqual(expected);
+    await restored.dispose();
+  });
+
+  it('rolls back overlapping rejected updates, including at shutdown', async () => {
+    const filePath = createTempSettingsPath();
+    const service = new SettingsService(filePath);
+    const saved = await service.update({ theme: 'light', compactMode: false });
+    renameSync(filePath, filePath + '.saved');
+    mkdirSync(filePath);
+    const writes = await Promise.allSettled([
+      service.update({ theme: 'dark' }),
+      service.update({ compactMode: true })
+    ]);
+    expect(writes.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+    expect(service.get()).toEqual(saved);
+    renameSync(filePath, filePath + '.locked');
+    await service.dispose();
+    const restored = new SettingsService(filePath);
+    expect(restored.get()).toEqual(saved);
+    await restored.dispose();
+  });
 
   it('flushes updates immediately so the next service instance sees them', async () => {
     const filePath = createTempSettingsPath();

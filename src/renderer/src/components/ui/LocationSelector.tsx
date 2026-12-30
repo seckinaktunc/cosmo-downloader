@@ -54,7 +54,9 @@ export function LocationSelector({
   const { updateExportSettings } = active;
   const { metadata, exportSettings } = activeDownload ?? active;
   const downloadedPath = activeDownload ? undefined : active.downloadedPath;
-  const settings = useSettingsStore((state) => activeDownload?.settings ?? state.settings);
+  const settings = useSettingsStore(
+    (state) => activeDownload?.settings ?? active.settings ?? state.settings
+  );
   const chooseOutputPath = useSettingsStore((state) => state.chooseOutputPath);
   const [draft, setDraft] = useState<{ sourcePath: string; value: string } | null>(null);
   const [choosing, setChoosing] = useState(false);

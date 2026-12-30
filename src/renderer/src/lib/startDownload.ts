@@ -1,10 +1,8 @@
 import type { AppSettings } from '@shared/types';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import type { ResolvedExportSettingsTarget } from './exportSettingsResolver';
 import { matchingQueueItem, startQueue } from './playlistQueue';
-import { getSourceUrl } from './utils';
 
 export async function startSelectedDownload(
   {
@@ -49,7 +47,6 @@ export async function startSelectedDownload(
         item?.settings ?? settings
       );
       if (!added) return;
-      useDownloadStore.getState().trackPreviewDownload(added.id, getSourceUrl(metadata));
     }
   }
   await startQueue();

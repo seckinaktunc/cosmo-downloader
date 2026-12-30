@@ -49,18 +49,17 @@ describe('getMetadataAutoFetchKey', () => {
   it('ignores settings that metadata fetching does not use', () => {
     const baseKey = getMetadataAutoFetchKey('https://example.com/video', settings);
 
-    expect(
-      getMetadataAutoFetchKey('https://example.com/video', {
-        ...settings,
-        hardwareAcceleration: false,
-        automaticUpdates: false,
-        createFolderPerDownload: true,
-        defaultDownloadLocation: '/other-downloads',
-        lastDownloadDirectory: '/custom-output',
-        interfaceLanguage: 'tr_TR',
-        alwaysOnTop: true,
-        clipboardPrefetchEnabled: false
-      })
-    ).toBe(baseKey);
+    const other: AppSettings = {
+      ...settings,
+      hardwareAcceleration: false,
+      automaticUpdates: false,
+      createFolderPerDownload: true,
+      defaultDownloadLocation: '/other-downloads',
+      lastDownloadDirectory: '/custom-output',
+      interfaceLanguage: 'tr_TR',
+      alwaysOnTop: true,
+      clipboardPrefetchEnabled: false
+    };
+    expect(getMetadataAutoFetchKey('https://example.com/video', other)).toBe(baseKey);
   });
 });

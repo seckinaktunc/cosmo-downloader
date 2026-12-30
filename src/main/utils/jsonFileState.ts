@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants, copyFileSync, readFileSync } from 'fs';
-import { mkdir, writeFile, rename, rm } from 'fs/promises';
+import { mkdir, open, rename, rm } from 'fs/promises';
 import { dirname } from 'path';
 
 const DEFAULT_WRITE_DELAY_MS = 150;
@@ -76,15 +76,23 @@ export function loadJsonFileState<T>(
   return { value, backupPath, needsRewrite: true, wasMissing: false };
 }
 
-async function replaceFile(filePath: string, content: string): Promise<void> {
+export async function replaceFile(filePath: string, content: string): Promise<void> {
   if (unreadable.has(filePath)) throw new Error('Cannot replace an unreadable profile file.');
   await mkdir(dirname(filePath), { recursive: true });
   const temporary = filePath + '.' + randomUUID() + '.tmp';
+  // Only the writer that successfully created this sibling can remove it.
+  const handle = await open(temporary, 'wx', 0o600);
   try {
-    await writeFile(temporary, content, { encoding: 'utf8', flag: 'wx', mode: 0o600, flush: true });
+    try {
+      await handle.writeFile(content, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(temporary, filePath);
-  } finally {
+  } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
   }
 }
 
@@ -139,6 +147,9 @@ export class BufferedJsonFile<T> {
   }
 
   async flushPendingOnDispose(): Promise<void> {
+    // A save in progress can fail after newer edits have been accepted.
+    // Join that attempt first, then give dirty data one final write below.
+    if (this.flushing) await this.flushPromise.catch(() => undefined);
     if (!this.dirty && !this.flushing && this.timer == null) {
       return;
     }

@@ -1,6 +1,8 @@
+import { broadcast } from '../ipc/broadcast';
 import { savedSettings, savedMetadata } from './savedMedia';
+import { needsPreviewHeaderCleanup } from './previewHeaders';
 import { withCookieConsent } from './cookieConsent';
-import { app, webContents, type WebContents } from 'electron';
+import { app, type WebContents } from 'electron';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { IPC_CHANNELS } from '../../shared/ipc';
@@ -113,7 +115,7 @@ function deserializeItems(value: unknown, removeCompleted: boolean): LoadedQueue
     const exportSettings = mergeExportSettings(item.exportSettings);
     const hadRuntimeProgress = item.progress != null;
 
-    if (status !== item.status || hadRuntimeProgress) {
+    if (status !== item.status || hadRuntimeProgress || needsPreviewHeaderCleanup(item.metadata)) {
       needsRewrite = true;
     }
 
@@ -179,6 +181,9 @@ export class QueueService {
   // Completed rows can disappear and retries can start the same row more than once.
   private readonly startedInRun = new Set<string>();
   private idleSnapshotDeferred = false;
+  private terminalWrite?: Promise<void>;
+  private readonly terminals: QueueProgressEvent[] = [];
+  private pendingStartSnapshot?: Promise<void>;
   private reportedActivityCount = 0;
   private activeWebContents: WebContents | null = null;
   private readonly persistence: BufferedJsonFile<QueueItem[]>;
@@ -201,7 +206,8 @@ export class QueueService {
       }
     }
     this.persistence = new BufferedJsonFile(this.filePath, {
-      getValue: () => this.items.map((item) => createQueueSnapshotItem(item))
+      getValue: () => this.items.map((item) => createQueueSnapshotItem(item)),
+      serialize: (items) => JSON.stringify(items) + '\n'
     });
 
     if (loaded.needsRewrite || loaded.wasMissing || loaded.value.needsRewrite) {
@@ -209,8 +215,18 @@ export class QueueService {
     }
   }
 
-  attach(sender: WebContents): void {
+  attach(sender: WebContents): QueueSnapshot {
     if (this.activeWebContents?.isDestroyed()) this.activeWebContents = sender;
+    // A replacement renderer missed the live deltas. Seed its progress once,
+    // without storing it on disk or adding it to every structural broadcast.
+    const snapshot = this.getSnapshot();
+    for (const item of this.items) {
+      if (item.status === 'active' && item.progress) {
+        snapshot.progressById ??= {};
+        snapshot.progressById[item.id] = item.progress;
+      }
+    }
+    return snapshot;
   }
 
   getSnapshot(): QueueSnapshot {
@@ -322,8 +338,7 @@ export class QueueService {
   start(sender: WebContents): IpcResult<QueueSnapshot> {
     this.activeWebContents = sender;
     this.paused = false;
-    this.broadcastSnapshot();
-    this.startNext();
+    this.startNext(true);
     return ok(this.getSnapshot());
   }
 
@@ -334,8 +349,8 @@ export class QueueService {
     this.items = this.items.map((item) =>
       item.status === 'paused' ? { ...item, status: 'pending', updatedAt: timestamp } : item
     );
-    this.schedulePersistAndBroadcast();
-    this.startNext();
+    this.persistence.scheduleWrite();
+    this.startNext(true);
     return ok(this.getSnapshot());
   }
 
@@ -554,19 +569,21 @@ export class QueueService {
     }
   }
 
-  private startNext(): void {
+  private startNext(immediate = false): void {
     const sender = this.activeWebContents;
     if (this.paused || !sender) return;
     // The queue belongs to the main process. A closed window only stops
     // receiving progress. Keep scheduling and rebind on the next queue read.
 
     const limit = this.options.getSettings?.().simultaneousDownloads ?? 1;
+    let started = false;
     while (this.operations.size < limit) {
       const item = this.items.find(
         (candidate) => candidate.status === 'pending' && !this.operations.has(candidate.id)
       );
       if (!item) break;
 
+      started = true;
       const operation: QueueOperation = {};
       this.operations.set(item.id, operation);
       if (this.options.getSettings) this.startedInRun.add(item.id);
@@ -594,6 +611,14 @@ export class QueueService {
           this.reportActivity();
         });
     }
+    // One snapshot for the workers launched by the same scheduling pass.
+    // Explicit Start/Resume still publish before returning the IPC response.
+    if (immediate) this.broadcastSnapshot();
+    else if (started)
+      this.pendingStartSnapshot ??= Promise.resolve().then(() => {
+        this.pendingStartSnapshot = undefined;
+        this.broadcastSnapshot();
+      });
   }
 
   private reportActivity(): void {
@@ -622,14 +647,15 @@ export class QueueService {
       };
     }
     let metadataError: IpcError | undefined;
-    if (item.metadata.playlistEntry) {
-      this.schedulePersistAndBroadcast();
+    const needsMetadata = !!item.metadata.playlistEntry;
+    this.persistence.scheduleWrite();
+    if (needsMetadata) {
       metadataError = await this.resolvePlaylistItem(item, operation);
     }
     const historyEntry = this.historyService.addStarted({ ...item, status: 'active' });
     item.historyEntryId = historyEntry.id;
     item.updatedAt = now();
-    this.schedulePersistAndBroadcast();
+    if (needsMetadata) this.schedulePersistAndBroadcast();
 
     const decorateProgress = (progress: DownloadProgress): DownloadProgress => {
       const currentIndex = this.items.findIndex((candidate) => candidate.id === item.id);
@@ -671,10 +697,12 @@ export class QueueService {
     item.logPath = logPath;
     item.updatedAt = now();
 
+    let final: DownloadProgress;
     if (result.ok) {
       item.status = 'completed';
       item.outputPath = result.data.outputPath;
-      this.options.onProgress?.(item, decorateProgress(result.data));
+      final = decorateProgress(result.data);
+      this.options.onProgress?.(item, final);
       await this.historyService.update(historyEntry.id, 'completed', {
         outputPath: result.data.outputPath,
         logPath
@@ -686,35 +714,40 @@ export class QueueService {
       const message = pausing ? 'Paused.' : operation.stop ? 'Cancelled.' : result.error.message;
       item.status = pausing ? (this.paused ? 'paused' : 'pending') : status;
       if (!cancelled) item.error = message;
-      this.options.onProgress?.(
-        item,
-        decorateProgress({
-          stage: status,
-          stageLabel: cancelled ? 'Cancelled' : 'Failed',
-          message,
-          logPath
-        })
-      );
+      final = decorateProgress({
+        stage: status,
+        stageLabel: cancelled ? 'Cancelled' : 'Failed',
+        message,
+        logPath
+      });
+      this.options.onProgress?.(item, final);
       await this.historyService.update(historyEntry.id, status, { error: message, logPath });
     }
-    this.pruneTerminalItems();
-    // Publish the terminal state before clearing the percentage. Otherwise an
-    // active row briefly loses its progress while the history write is pending.
-    this.broadcastSnapshot();
-    const final = result.ok
-      ? decorateProgress(result.data)
-      : decorateProgress({
-          stage: operation.stop || result.error.code === 'CANCELLED' ? 'cancelled' : 'failed',
-          stageLabel: '',
-          logPath
-        });
-    // A single terminal delta also settles preview tracking after row removal.
-    this.emitQueueProgress(item.id, final, logPath, true);
-
-    await this.persistence.flushNow();
+    // Jobs can settle together after the same history flush. Publish their
+    // final state once before clearing progress. Each slot still waits for
+    // the atomic queue replacement before starting any new work.
+    this.terminals.push({
+      itemId: item.id,
+      progress: final,
+      logPath,
+      updatedAt: now(),
+      cleared: true
+    });
+    this.terminalWrite ??= Promise.resolve().then(() => {
+      this.terminalWrite = undefined;
+      const settled = this.terminals.splice(0);
+      this.pruneTerminalItems();
+      this.broadcastSnapshot();
+      for (const event of settled) this.sendQueueProgress(event);
+      return this.persistence.flushNow();
+    });
+    await this.terminalWrite;
   }
 
   private handleProgress(itemId: string, progress: DownloadProgress): void {
+    // The queue publishes one terminal delta after applying the job result to
+    // history and the queue. Forwarding the engine's early result duplicates it.
+    if (progress.stage !== 'downloading' && progress.stage !== 'processing') return;
     const item = this.items.find((candidate) => candidate.id === itemId);
     if (!item) {
       return;
@@ -724,9 +757,7 @@ export class QueueService {
     item.logPath = progress.logPath ?? item.logPath;
     item.updatedAt = now();
     this.emitQueueProgress(item.id, progress, item.logPath, false);
-    if (progress.stage === 'downloading' || progress.stage === 'processing') {
-      this.options.onProgress?.(item, progress);
-    }
+    this.options.onProgress?.(item, progress);
   }
 
   private pruneTerminalItems(): void {
@@ -750,11 +781,11 @@ export class QueueService {
       cleared
     };
 
-    for (const contents of webContents.getAllWebContents()) {
-      if (!contents.isDestroyed()) {
-        contents.send(IPC_CHANNELS.queue.progress, event);
-      }
-    }
+    this.sendQueueProgress(event);
+  }
+
+  private sendQueueProgress(event: QueueProgressEvent): void {
+    broadcast(IPC_CHANNELS.queue.progress, event);
   }
 
   private resolveRequestedOutputPath(request: QueueAddRequest): string | undefined {
@@ -786,10 +817,6 @@ export class QueueService {
         this.startedInRun.clear();
       }
     }
-    for (const contents of webContents.getAllWebContents()) {
-      if (!contents.isDestroyed()) {
-        contents.send(IPC_CHANNELS.queue.snapshot, snapshot);
-      }
-    }
+    broadcast(IPC_CHANNELS.queue.snapshot, snapshot);
   }
 }

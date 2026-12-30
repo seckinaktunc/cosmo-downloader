@@ -17,6 +17,8 @@ import { DownloadService } from '@main/services/downloadService';
 import { BinaryService } from '@main/services/binaryService';
 import { HistoryService } from '@main/services/historyService';
 import { QueueService } from '@main/services/queueService';
+import { VideoMetadataCoordinator } from '@main/services/videoMetadataCoordinator';
+import type { VideoMetadataService } from '@main/services/videoMetadataService';
 
 const { send } = vi.hoisted(() => ({ send: vi.fn() }));
 vi.mock('electron', () => ({
@@ -118,6 +120,54 @@ afterEach(async () => {
 });
 
 describe('playlist queue', () => {
+  it('frees a skipped worker while its metadata owner is still waiting', async () => {
+    downloads.start.mockResolvedValueOnce({
+      ok: true,
+      data: { stage: 'completed', outputPath: 'video.mp4' }
+    });
+    const pending = Promise.withResolvers<FetchMetadataResponse['result']>();
+    const fetch = vi.fn(async (requestId: string, url: string) => {
+      if (requestId === 'preview') return pending.promise;
+      return resolved({ requestId, url, settings: request.settings }).result;
+    });
+    const cancel = vi.fn();
+    const coordinator = new VideoMetadataCoordinator(
+      { fetch, cancel } as unknown as VideoMetadataService,
+      () => request.settings,
+      directory
+    );
+    await service.dispose();
+    service = new QueueService(
+      downloads as unknown as DownloadService,
+      history,
+      join(directory, 'queue.json'),
+      coordinator
+    );
+    const preview = { requestId: 'preview', url: entries[0].url, settings: request.settings };
+    const waiting = coordinator.fetch(preview);
+    try {
+      service.addPlaylist({ ...request, indices: [0, 2] });
+      const [first, second] = service.getSnapshot().items;
+      service.start(sender);
+      expect(fetch).toHaveBeenCalledOnce();
+      service.skipActive(first.id);
+      await vi.waitFor(() => expect(service.hasActiveItem()).toBe(false));
+      expect(cancel).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(downloads.start).toHaveBeenCalledOnce();
+      const terminal = send.mock.calls.filter(
+        ([channel, event]) => channel === IPC_CHANNELS.queue.progress && event.cleared
+      );
+      expect(terminal.map(([, event]) => [event.itemId, event.progress.stage])).toEqual([
+        [first.id, 'cancelled'],
+        [second.id, 'completed']
+      ]);
+    } finally {
+      pending.resolve(resolved(preview).result);
+      expect((await waiting).result.ok).toBe(true);
+      await coordinator.dispose();
+    }
+  });
   it.each([
     ['none', 'firefox', 'firefox', 'none'],
     ['chrome', 'firefox', 'firefox', 'none'],
@@ -130,14 +180,16 @@ describe('playlist queue', () => {
       history.recordFetch({
         ...request,
         settings: { ...request.settings, cookiesBrowser: saved },
-        status: 'fetched'
+        status: 'fetched',
+        logPath: 'playlist.log'
       });
       // A second fetch of the same URL must not replace the first request's consent.
       history.recordFetch({
         ...request,
         metadata: { ...playlist, requestId: 'other' },
         settings: { ...request.settings, cookiesBrowser: 'chrome' },
-        status: 'fetched'
+        status: 'fetched',
+        logPath: 'playlist.log'
       });
       await history.dispose();
       await service.dispose();
@@ -160,7 +212,7 @@ describe('playlist queue', () => {
 
   it('allows only the matching live preview when playlist history is absent', async () => {
     const settings = { ...request.settings, cookiesBrowser: 'firefox' as const };
-    const parent = history.recordFetch({ ...request, status: 'fetched' });
+    const parent = history.recordFetch({ ...request, status: 'fetched', logPath: 'playlist.log' });
     history.remove(parent.id);
     await service.dispose();
     service = createQueue(settings);

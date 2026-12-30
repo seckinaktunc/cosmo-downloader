@@ -3,7 +3,7 @@ import { getSourceUrl } from '@renderer/lib/utils';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { useHistoryStore } from '@renderer/stores/historyStore';
-import { sameExportOptions } from '@shared/exportPreferences';
+import { sameExport } from './exportSettings';
 import { downloadDirectory, formatFileName } from '@shared/fileNaming';
 import {
   isQueueDuplicateCandidate,
@@ -22,57 +22,54 @@ import type {
 
 type RequestedExport = { settings: AppSettings; exportSettings: ExportSettings };
 
-function sameExport(a: ExportSettings, b: ExportSettings): boolean {
-  return (
-    sameExportOptions(a, b) &&
-    a.trimStartSeconds === b.trimStartSeconds &&
-    a.trimEndSeconds === b.trimEndSeconds
-  );
-}
-
 function destination(
   metadata: VideoMetadata,
   { settings, exportSettings }: RequestedExport,
   requestedPath = exportSettings.savePath,
   directory = downloadDirectory(settings)
 ): string {
-  const path =
-    requestedPath ??
-    buildOutputPath(
-      directory,
-      formatFileName(settings.fileNameTemplate ?? '{title}', metadata, exportSettings),
-      exportSettings.outputFormat
-    );
+  const path = requestedPath ?? namedPath(metadata, { settings, exportSettings }, directory);
   return (
     getEffectiveSavePath(path, exportSettings.outputFormat, settings.createFolderPerDownload) ??
     path
   );
 }
 
+function namedPath(
+  metadata: VideoMetadata,
+  { settings, exportSettings }: RequestedExport,
+  directory: string
+): string {
+  return buildOutputPath(
+    directory,
+    formatFileName(settings.fileNameTemplate ?? '{title}', metadata, exportSettings),
+    exportSettings.outputFormat
+  );
+}
+
 export function matchingQueueItem(
   items: QueueItem[],
   metadata: VideoMetadata,
-  itemId?: string,
-  requested?: RequestedExport
+  itemId: string | undefined,
+  requested: RequestedExport,
+  action: 'start' | 'remove' = 'start'
 ): QueueItem | undefined {
-  if (itemId) {
-    const selected = items.find((item) => item.id === itemId);
-    if (selected || requested) return selected;
-  }
+  if (itemId) return items.find((item) => item.id === itemId);
   const key = playlistKey(getSourceUrl(metadata));
-  const path = requested && destination(metadata, requested);
+  const path = destination(metadata, requested);
   let match: QueueItem | undefined;
   for (const item of items) {
     if (!isQueueDuplicateCandidate(item)) continue;
-    const sameRequest = item.metadata.requestId === metadata.requestId;
-    if ((requested || !sameRequest) && playlistKey(getSourceUrl(item.metadata)) !== key) continue;
+    if (playlistKey(getSourceUrl(item.metadata)) !== key) continue;
     if (
-      requested &&
-      (!sameExport(item.exportSettings, requested.exportSettings) ||
-        destination(item.metadata, item, item.requestedOutputPath) !== path)
+      !sameExport(item.exportSettings, requested.exportSettings) ||
+      destination(item.metadata, item, item.requestedOutputPath) !== path
     )
       continue;
-    if (sameRequest) return item;
+    // A request can produce duplicate exports. Only explicit row IDs can
+    // disambiguate a destructive action, even if one request ID matches.
+    if (action === 'remove' && match) return undefined;
+    if (action === 'start' && item.metadata.requestId === metadata.requestId) return item;
     match ??= item;
   }
   return match;
@@ -89,11 +86,14 @@ type Review = ReturnType<typeof summarizePlaylist> & {
   start: boolean;
 };
 
-function alreadyWaiting({ request, items }: Review): boolean {
-  const { settings, metadata, exportSettings } = request;
+function trackExport({
+  settings,
+  exportSettings
+}: RequestedExport): RequestedExport & { directory: string } {
   const directory =
     getStoredSavePathParts(exportSettings.savePath)?.leadingPath ?? downloadDirectory(settings);
-  const track = {
+  return {
+    directory,
     settings,
     exportSettings: {
       ...exportSettings,
@@ -102,6 +102,33 @@ function alreadyWaiting({ request, items }: Review): boolean {
       savePath: undefined
     }
   };
+}
+
+export function matchingPlaylistTrack(
+  items: QueueItem[],
+  playlist: VideoMetadata,
+  index: number,
+  requested: RequestedExport
+): QueueItem | undefined {
+  const entry = playlist.playlist?.entries[index];
+  if (!entry || entry.unavailable) return;
+  // Match the metadata and naming template used by buildPlaylistItems.
+  // Fetched track details can have a different title or canonical URL.
+  const metadata = playlistEntryMetadata(playlist, entry, index, entry.id);
+  const { settings, exportSettings, directory } = trackExport(requested);
+  const savePath = namedPath(metadata, { settings, exportSettings }, directory);
+  return matchingQueueItem(
+    items,
+    metadata,
+    undefined,
+    { settings, exportSettings: { ...exportSettings, savePath } },
+    'remove'
+  );
+}
+
+function alreadyWaiting({ request, items }: Review): boolean {
+  const { metadata } = request;
+  const track = trackExport(request);
   // A skipped playlist can contain many repeated tracks with different names.
   // Index the eligible jobs once, then check each requested destination.
   const waiting = new Map<string, Set<string>>();
@@ -117,7 +144,7 @@ function alreadyWaiting({ request, items }: Review): boolean {
     const paths = waiting.get(playlistKey(entry.url));
     if (!paths) return false;
     const media = playlistEntryMetadata(metadata, entry, index, entry.id);
-    return paths.has(destination(media, track, undefined, directory));
+    return paths.has(destination(media, track, undefined, track.directory));
   });
 }
 

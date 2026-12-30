@@ -5,7 +5,9 @@ const DOWNLOAD_PROGRESS_PREFIX = 'cosmo-download|';
 const FORMATS_PREFIX = 'cosmo-formats|';
 
 export function parseProgressNumber(value: string): number | undefined {
-  const parsed = Number(value.replace('%', '').trim());
+  const raw = value.replace('%', '').trim();
+  if (!raw) return undefined;
+  const parsed = Number(raw);
   return Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : undefined;
 }
 
@@ -25,7 +27,7 @@ function parseText(value: string): string | undefined {
 }
 
 type YtdlpReading = Pick<DownloadProgress, 'speed' | 'eta' | 'downloadedBytes' | 'totalBytes'> & {
-  percentage: number;
+  percentage?: number;
   formatId?: string;
   speedBytesPerSecond?: number;
 };
@@ -50,10 +52,22 @@ export function parseYtdlpProgressLine(line: string): YtdlpReading | null {
     formatId,
     bytesPerSecond = ''
   ] = parts;
-  const percentage = parseProgressNumber(percent);
-  if (percentage == null) {
+  const downloadedBytes = parseBytes(downloaded);
+  const totalBytes = parseBytes(total);
+  let percentage = parseProgressNumber(percent);
+  if (
+    percentage == null &&
+    !(trimmed.startsWith(DOWNLOAD_PROGRESS_PREFIX) && downloadedBytes != null)
+  ) {
     return null;
   }
+  // yt-dlp emits a placeholder zero on some chunked responses. A real
+  // percentage can still be available without a byte count, e.g. fragments.
+  if (totalBytes && totalBytes > 0) {
+    if (percentage == null && downloadedBytes != null) {
+      percentage = Math.min(100, (100 * downloadedBytes) / totalBytes);
+    }
+  } else if (percentage === 0) percentage = undefined;
 
   return {
     formatId,
@@ -61,15 +75,15 @@ export function parseYtdlpProgressLine(line: string): YtdlpReading | null {
     percentage,
     speed: parseText(speed),
     eta: parseText(eta),
-    downloadedBytes: parseBytes(downloaded),
-    totalBytes: parseBytes(total)
+    downloadedBytes,
+    totalBytes
   };
 }
 
 type Stream = {
   id: string;
   size?: number;
-  percentage: number;
+  percentage?: number;
   downloaded?: number;
 };
 
@@ -112,35 +126,51 @@ export function createYtdlpProgressParser(): (line: string) => Partial<DownloadP
     if (!reading) return null;
     const { formatId, speedBytesPerSecond, ...progress } = reading;
     const stream = streams.find((s) => s.id === formatId) ?? single;
-    stream.percentage = Math.max(stream.percentage, progress.percentage);
     if (progress.downloadedBytes != null) {
       stream.downloaded = Math.max(stream.downloaded ?? 0, progress.downloadedBytes);
     }
+    const percentage =
+      progress.percentage ??
+      (stream.size && stream.downloaded != null
+        ? Math.min(100, (100 * stream.downloaded) / stream.size)
+        : undefined);
+    stream.percentage =
+      percentage == null ? undefined : Math.max(stream.percentage ?? 0, percentage);
     if (stream === single) {
       return { ...progress, percentage: stream.percentage, downloadedBytes: stream.downloaded };
     }
+    const downloadedBytes = streams.reduce((sum, s) => sum + (s.downloaded ?? 0), 0);
+    if (streams.some((s) => s.percentage == null)) {
+      return {
+        ...progress,
+        percentage: undefined,
+        eta: undefined,
+        totalBytes: totalSize,
+        downloadedBytes
+      };
+    }
     const weighted = streams.reduce(
-      (sum, s) => sum + s.percentage * (totalSize ? (s.size ?? 0) : 1),
+      (sum, s) => sum + (s.percentage ?? 0) * (totalSize ? (s.size ?? 0) : 1),
       0
     );
-    const percentage = weighted / (totalSize ?? streams.length);
+    const overall = weighted / (totalSize ?? streams.length);
     // A per-stream "00:00" does not mean the job is done. Use the remaining
     // share of all streams, or withhold ETA when sizes/rate are unknown.
     const seconds =
       totalSize && speedBytesPerSecond && speedBytesPerSecond > 0
-        ? Math.ceil(((100 - percentage) * totalSize) / (100 * speedBytesPerSecond))
+        ? Math.ceil(((100 - overall) * totalSize) / (100 * speedBytesPerSecond))
         : undefined;
     return {
       ...progress,
-      percentage,
+      percentage: overall,
       eta:
-        percentage >= 100
+        overall >= 100
           ? '00:00'
           : seconds && Number.isFinite(seconds)
             ? formatTimecode(seconds)
             : undefined,
       totalBytes: totalSize,
-      downloadedBytes: streams.reduce((sum, s) => sum + (s.downloaded ?? 0), 0)
+      downloadedBytes
     };
   };
 }

@@ -8,17 +8,15 @@ import { APP_ICON, APP_ID, APP_NAME } from './appIdentity';
 import { registerIpcHandlers } from './ipc/registerIpc';
 import { registerRenderer } from './ipc/rendererAccess';
 import { stopIpc } from './ipc/guardedIpc';
-import {
-  readStartupAlwaysOnTop,
-  readStartupHardwareAcceleration
-} from './services/settingsService';
+import { SettingsService, readStartupHardwareAcceleration } from './services/settingsService';
 import { attachSmokeTestHandlers, prepareSmokeProfile } from './smokeTest';
 import { createSplashWindow, isSplashEligible, sendSplashEvent } from './windows/splashWindow';
 import { runLaunchUpdateCheck } from './services/launchUpdateOrchestrator';
+import { reconcileLinuxStartup } from './services/startupService';
 import { setActiveSplashController } from './services/splashController';
 import { isSplashPreviewEnabled, startSplashPreview } from './services/splashPreview';
 import { notifyOfUpdate, shouldNotifyOfUpdate } from './services/updateNotifier';
-import type { SettingsService } from './services/settingsService';
+import { recoverSettings } from './services/settingsRecovery';
 import type { UpdateService } from './services/updateService';
 
 const isSmokeTest = process.env.COSMO_SMOKE_TEST === '1';
@@ -54,6 +52,7 @@ if (!readStartupHardwareAcceleration()) {
 
 let mainWindow: BrowserWindow | null = null;
 let splashWindow: BrowserWindow | null = null;
+let closingSplashForMain = false;
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -112,7 +111,7 @@ function getWindowBackdropOptions(): Pick<
   return { backgroundColor: nativeTheme.shouldUseDarkColors ? '#101218' : '#ffffff' };
 }
 
-function createWindow(startMinimized = false): BrowserWindow {
+function createWindow(settings: SettingsService, startMinimized = false): BrowserWindow {
   const window = new BrowserWindow({
     width: 1180,
     height: 825,
@@ -120,7 +119,7 @@ function createWindow(startMinimized = false): BrowserWindow {
     minHeight: 825,
     title: APP_NAME,
     show: false,
-    alwaysOnTop: readStartupAlwaysOnTop(),
+    alwaysOnTop: settings.get().alwaysOnTop,
     autoHideMenuBar: true,
     ...getWindowChromeOptions(),
     ...getWindowBackdropOptions(),
@@ -191,16 +190,18 @@ function maybeNotifyOfUpdate(settingsService: SettingsService): void {
   }
 
   if (settings.lastNotifiedAppVersion !== currentVersion) {
-    void settingsService.update({ lastNotifiedAppVersion: currentVersion });
+    void settingsService
+      .update({ lastNotifiedAppVersion: currentVersion })
+      .catch(() => console.warn('Unable to save the last notified application version.'));
   }
 }
 
 async function runStartupUpdateFlow(
   settingsService: SettingsService,
   updateService: UpdateService
-): Promise<void> {
+): Promise<'continue' | 'installing'> {
   if (!isSplashEligible(settingsService.get(), app.isPackaged)) {
-    return;
+    return 'continue';
   }
 
   const controller = runLaunchUpdateCheck({
@@ -211,6 +212,12 @@ async function runStartupUpdateFlow(
       install: () => updateService.install(),
       onStateChange: (listener) => updateService.onStateChange(listener)
     },
+    onBeforeQuit: (listener) => {
+      app.once('before-quit', listener);
+      return () => {
+        app.off('before-quit', listener);
+      };
+    },
     createSplash: () => {
       splashWindow = createSplashWindow();
       const handle = splashWindow;
@@ -218,6 +225,7 @@ async function runStartupUpdateFlow(
         isDestroyed: () => handle.isDestroyed(),
         close: () => {
           if (!handle.isDestroyed()) {
+            closingSplashForMain = true;
             handle.close();
           }
         },
@@ -231,11 +239,7 @@ async function runStartupUpdateFlow(
   setActiveSplashController(controller);
 
   try {
-    const outcome = await controller.promise;
-    if (outcome === 'installing') {
-      // app is quitting to install — do not create the main window
-      return;
-    }
+    return (await controller.promise) === 'installing' ? 'installing' : 'continue';
   } finally {
     setActiveSplashController(null);
     splashWindow = null;
@@ -253,8 +257,19 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window);
   });
 
-  app.once('before-quit', stopIpc);
-  const services = registerIpcHandlers();
+  let quitting = false;
+  app.once('before-quit', () => {
+    quitting = true;
+    stopIpc();
+  });
+  if (!gotSingleInstanceLock || quitting) return;
+  const settings = new SettingsService();
+  await recoverSettings(settings).catch(() =>
+    console.warn('Unable to present recovery. Keeping existing data protected.')
+  );
+  if (quitting) return;
+  const services = registerIpcHandlers(settings);
+  void reconcileLinuxStartup(services.settingsService.get().launchAtStartup === true);
 
   if (isSplashPreviewEnabled()) {
     splashWindow = createSplashWindow();
@@ -265,20 +280,23 @@ app.whenReady().then(async () => {
     return;
   }
 
-  await runStartupUpdateFlow(services.settingsService, services.updateService);
+  const outcome = await runStartupUpdateFlow(services.settingsService, services.updateService);
+  if (outcome === 'installing' || quitting) return;
   await services.engine.ready;
+  if (quitting) return;
 
-  if (BrowserWindow.getAllWindows().length === 0) {
-    mainWindow = createWindow(services.settingsService.get().startMinimized);
-    services.desktop.attach(mainWindow, true);
-    mainWindow.once('ready-to-show', () => {
-      maybeNotifyOfUpdate(services.settingsService);
-    });
-  }
+  // BrowserWindow.close() is asynchronous. A closing splash is still in
+  // getAllWindows() but cannot take the place of the main window.
+  mainWindow = createWindow(settings, settings.get().startMinimized);
+  closingSplashForMain = false;
+  services.desktop.attach(mainWindow, true);
+  mainWindow.once('ready-to-show', () => {
+    if (!settings.recovery) maybeNotifyOfUpdate(settings);
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createWindow();
+      mainWindow = createWindow(settings);
       services.desktop.attach(mainWindow, false);
     } else if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -288,7 +306,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' && !closingSplashForMain) {
     app.quit();
   }
 });

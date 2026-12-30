@@ -1,4 +1,5 @@
 import type { ExportSettings, VideoFormat, VideoMetadata } from './types';
+import { isSmallShareable } from './exportPresets';
 
 type VideoSelection = Pick<ExportSettings, 'resolution' | 'frameRate'>;
 
@@ -37,6 +38,18 @@ export function sourceFrameRates(
 }
 
 export function resolveVideoSelection(
+  metadata: VideoMetadata,
+  settings: ExportSettings
+): VideoSelection {
+  // Keep output limits intact on previews and playlist entries. The extractor
+  // may only have a larger source, or no resolution information at all.
+  if (isSmallShareable(settings)) {
+    return { resolution: settings.resolution, frameRate: settings.frameRate };
+  }
+  return resolveSourceSelection(metadata, settings);
+}
+
+export function resolveSourceSelection(
   metadata: VideoMetadata,
   { resolution, frameRate }: VideoSelection
 ): VideoSelection {

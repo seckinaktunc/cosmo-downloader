@@ -66,7 +66,13 @@ function renderer(
 function register(
   channel: keyof typeof requestRules,
   handler = vi.fn(() => ({ ok: true, data: settings }))
-): { invoke: ReturnType<typeof vi.fn>; handler: typeof handler } {
+): {
+  invoke: (
+    event: unknown,
+    ...args: unknown[]
+  ) => Promise<import('@shared/types').IpcResult<unknown>>;
+  handler: typeof handler;
+} {
   handleIpc(channel, handler);
   return { invoke: handle.mock.lastCall![1], handler };
 }
@@ -146,7 +152,7 @@ describe('IPC authorization', () => {
         result: { ok: false, error: { code: 'VALIDATION_ERROR' } }
       });
     }
-    expect((await invoke(event, request, 'extra')).result.ok).toBe(false);
+    expect(await invoke(event, request, 'extra')).toMatchObject({ result: { ok: false } });
     expect(handler).not.toHaveBeenCalled();
     await invoke(event, request);
     expect(handler).toHaveBeenCalledTimes(1);

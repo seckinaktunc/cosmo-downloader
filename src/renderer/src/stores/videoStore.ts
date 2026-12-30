@@ -8,7 +8,6 @@ import type {
 import { getValidLookingSingleVideoUrl } from '../lib/urlInput';
 import { getMetadataAutoFetchKey } from '../lib/metadataAutoFetch';
 import { validateUrl } from '@shared/url';
-import { useDownloadStore } from './downloadStore';
 import { useUiStore } from './uiStore';
 
 function createFailedFetchMetadata(requestId: string, url: string): VideoMetadata {
@@ -55,7 +54,6 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     }
 
     useUiStore.getState().clearPreviewExportTarget();
-    useDownloadStore.getState().resetForNewPreview();
     const validLookingUrl = getValidLookingSingleVideoUrl(url);
     set({
       url,
@@ -75,7 +73,6 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     }
 
     useUiStore.getState().clearPreviewExportTarget();
-    useDownloadStore.getState().clearPreviewDownloadState();
     set({
       url: '',
       metadata: null,
@@ -176,7 +173,6 @@ export const useVideoStore = create<VideoState>((set, get) => ({
           : null;
       // A different link or saved search result can take over while history is written.
       if (get().activeRequestId !== requestId) return;
-      useDownloadStore.getState().resetForNewPreview();
       set({
         metadata,
         stage: 'ready',

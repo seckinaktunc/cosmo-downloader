@@ -1,5 +1,7 @@
+import { broadcast } from '../ipc/broadcast';
 import { redactLog } from './diagnostics';
-import { app, webContents } from 'electron';
+import { normalizePreviewHeaders } from './previewHeaders';
+import { app } from 'electron';
 import { mkdirSync } from 'fs';
 import { join } from 'path';
 import { BinaryMissingError, BinaryService } from './binaryService';
@@ -11,10 +13,8 @@ import { isVideoFormat } from '../../shared/sourceFormats';
 import type {
   AppSettings,
   IpcResult,
-  MetadataFetchLifecycleEvent,
   PlaylistEntry,
   ScrubPreviewFragment,
-  ScrubPreviewHeaders,
   ScrubPreviewStoryboard,
   VideoFormat,
   VideoMetadata
@@ -86,21 +86,6 @@ function asPositiveNumber(value: unknown): number | undefined {
 function asPositiveInteger(value: unknown): number | undefined {
   const number = asPositiveNumber(value);
   return number != null ? Math.floor(number) : undefined;
-}
-
-function asStringRecord(value: unknown): ScrubPreviewHeaders | undefined {
-  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
-    return undefined;
-  }
-
-  const entries = Object.entries(value as Record<string, unknown>).filter(
-    (entry): entry is [string, string] => {
-      const [key, rawValue] = entry;
-      return key.trim().length > 0 && typeof rawValue === 'string' && rawValue.trim().length > 0;
-    }
-  );
-
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 function uniqueSortedStrings(values: Array<string | undefined>): string[] {
@@ -263,7 +248,7 @@ function parseScrubPreview(
         return undefined;
       }
 
-      const headers = asStringRecord(format.http_headers);
+      const headers = normalizePreviewHeaders(format.http_headers);
 
       return headers == null
         ? {
@@ -460,14 +445,6 @@ function now(): string {
   return new Date().toISOString();
 }
 
-function broadcast(channel: string, payload: unknown): void {
-  for (const contents of webContents.getAllWebContents()) {
-    if (!contents.isDestroyed()) {
-      contents.send(channel, payload);
-    }
-  }
-}
-
 export class VideoMetadataService {
   private readonly controllers = new Map<string, AbortController>();
 
@@ -527,26 +504,9 @@ export class VideoMetadataService {
         appendLog = () => {};
       }
 
-      const emitFetchLifecycle = (state: MetadataFetchLifecycleEvent['state']): void => {
-        if (!logPath) {
-          return;
-        }
-
-        const event: MetadataFetchLifecycleEvent = {
-          requestId,
-          url: normalizedUrl,
-          logPath,
-          state,
-          timestamp: now()
-        };
-
-        broadcast(IPC_CHANNELS.video.fetchLifecycle, event);
-      };
-
       appendLog(
         `[${now()}] Fetch started\n\n[${now()}] Stage: fetching_metadata\n[${now()}] Process: yt-dlp\n\n`
       );
-      emitFetchLifecycle('started');
       const args = [
         '--ignore-config',
         '--no-js-runtimes',
@@ -568,17 +528,19 @@ export class VideoMetadataService {
 
       const result = await captureProcess(binaries.ytdlp, args, {
         signal: controller.signal,
+        // A 10,000-row synthetic flat playlist with six thumbnails per row
+        // occupies about 10 MB. Reject larger responses before JSON.parse.
+        maxStdoutBytes: 16 * 1024 * 1024,
+        stderrTailBytes: 256 * 1024,
         onStderr: appendLog
       });
       if (controller.signal.aborted) {
         appendLog(`\n[${now()}] Fetch cancelled.\n`);
-        emitFetchLifecycle('cancelled');
         return { ok: false, error: { code: 'CANCELLED', message: 'Metadata request cancelled.' } };
       }
 
       if (result.exitCode !== 0) {
         appendLog(`\n[${now()}] Fetch failed with exit code ${result.exitCode}.\n`);
-        emitFetchLifecycle('failed');
         return {
           ok: false,
           error: {
@@ -589,45 +551,30 @@ export class VideoMetadataService {
         };
       }
 
-      const parsed = JSON.parse(result.stdout) as RawYtDlpMetadata;
+      let parsed: RawYtDlpMetadata;
+      try {
+        parsed = JSON.parse(result.stdout) as RawYtDlpMetadata;
+      } catch {
+        // JSON.parse errors can quote input fragments. Keep stdout out of diagnostics.
+        throw new Error('The extractor returned invalid metadata JSON.');
+      }
       const metadata = parseMetadata(requestId, normalizedUrl, parsed);
       metadata.fetchedAt = now();
       appendLog(`\n[${metadata.fetchedAt}] Fetch completed.\n`);
-      emitFetchLifecycle('succeeded');
       return { ok: true, data: metadata };
     } catch (error) {
       if (controller.signal.aborted) {
         appendLog?.(`\n[${now()}] Fetch cancelled.\n`);
-        if (logPath) {
-          const event: MetadataFetchLifecycleEvent = {
-            requestId,
-            url: normalizedUrl,
-            logPath,
-            state: 'cancelled',
-            timestamp: now()
-          };
-          broadcast(IPC_CHANNELS.video.fetchLifecycle, event);
-        }
         return { ok: false, error: { code: 'CANCELLED', message: 'Metadata request cancelled.' } };
       }
 
       if (error instanceof BinaryMissingError) {
-        return { ok: false, error: { code: 'BINARY_MISSING', message: error.message } };
+        return { ok: false, error: { code: 'BINARY_MISSING', message: redactLog(error.message) } };
       }
 
       appendLog?.(
         `\n[${now()}] Fetch failed\n${error instanceof Error ? error.message : String(error)}\n`
       );
-      if (logPath) {
-        const event: MetadataFetchLifecycleEvent = {
-          requestId,
-          url: normalizedUrl,
-          logPath,
-          state: 'failed',
-          timestamp: now()
-        };
-        broadcast(IPC_CHANNELS.video.fetchLifecycle, event);
-      }
       return {
         ok: false,
         error: {

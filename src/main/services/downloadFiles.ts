@@ -9,7 +9,7 @@ import {
   unlinkSync
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, toNamespacedPath } from 'node:path';
 
 export const OUTPUT_PREFIX = 'cosmo-output|';
 
@@ -18,7 +18,15 @@ export function createStagingDirectory(destination: string): string {
   // Private per-job staging also isolates concurrent transfers of the same title.
   const parent = dirname(resolve(destination));
   mkdirSync(parent, { recursive: true });
-  return mkdtempSync(join(parent, '.cosmo-'));
+  const prefix = join(parent, '.cosmo-');
+  try {
+    return mkdtempSync(prefix);
+  } catch (error) {
+    // Win32 may reject a long staging path even when mkdir accepted the parent.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (process.platform !== 'win32' || (code !== 'ENAMETOOLONG' && code !== 'ENOENT')) throw error;
+    return mkdtempSync(toNamespacedPath(prefix));
+  }
 }
 
 export function finalizedSource(directory: string, reportedPath?: string): string {

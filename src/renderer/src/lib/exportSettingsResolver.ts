@@ -1,6 +1,7 @@
 import { DEFAULT_EXPORT_SETTINGS } from '../../../shared/defaults';
 import { isHistoryEntryEditable } from '../../../shared/historyEntryCapabilities';
 import type {
+  AppSettings,
   DownloadHistoryEntry,
   ExportSettings,
   QueueItem,
@@ -8,12 +9,14 @@ import type {
   VideoMetadata
 } from '../../../shared/types';
 import type { ActiveExportTarget } from '../stores/uiStore';
+import { sameExport } from './exportSettings';
 import { getEffectiveSavePath } from './outputPath';
 
 export type ResolvedExportSettingsTarget = {
   target: ActiveExportTarget | null;
   metadata: VideoMetadata | null;
   exportSettings: ExportSettings;
+  settings?: AppSettings;
   downloadedPath?: string;
   locationDisplayPath?: string;
   locationDisplayMode: 'effective' | 'raw';
@@ -51,12 +54,14 @@ export function resolveExportSettingsTarget({
   activeTarget,
   previewMetadata,
   previewExportSettings,
+  previewFolder = false,
   queueItems,
   historyEntries
 }: {
   activeTarget: ActiveExportTarget | null;
   previewMetadata: VideoMetadata | null;
   previewExportSettings: ExportSettings;
+  previewFolder?: boolean;
   queueItems: QueueItem[];
   historyEntries: DownloadHistoryEntry[];
   labels?: ExportSettingsTargetLabels;
@@ -68,6 +73,7 @@ export function resolveExportSettingsTarget({
       return {
         target: activeTarget,
         metadata: item.metadata,
+        settings: item.settings,
         exportSettings: item.exportSettings,
         downloadedPath: getDownloadedPath(item),
         locationDisplayPath: item.exportSettings.savePath,
@@ -85,6 +91,7 @@ export function resolveExportSettingsTarget({
       return {
         target: activeTarget,
         metadata: entry.metadata,
+        settings: entry.settings,
         exportSettings: entry.exportSettings,
         downloadedPath: getDownloadedPath(entry),
         locationDisplayPath: entry.outputPath ?? entry.exportSettings.savePath,
@@ -96,10 +103,25 @@ export function resolveExportSettingsTarget({
   }
 
   if (previewMetadata) {
-    // A fresh fetch of the same URL must still allow a new destination.
+    // One preview can produce several files. Compare intended paths before
+    // revealing a completed output that may have a collision suffix.
+    const requestedPath = getEffectiveSavePath(
+      previewExportSettings.savePath,
+      previewExportSettings.outputFormat,
+      previewFolder
+    );
     const completed = historyEntries.find(
       (entry) =>
-        entry.status === 'completed' && entry.metadata.requestId === previewMetadata.requestId
+        entry.status === 'completed' &&
+        entry.metadata.requestId === previewMetadata.requestId &&
+        sameExport(entry.exportSettings, previewExportSettings) &&
+        requestedPath != null &&
+        requestedPath ===
+          getEffectiveSavePath(
+            entry.exportSettings.savePath,
+            entry.exportSettings.outputFormat,
+            entry.settings.createFolderPerDownload
+          )
     );
     return {
       target: { type: 'preview' },

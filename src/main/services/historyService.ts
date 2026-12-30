@@ -1,13 +1,13 @@
+import { broadcast } from '../ipc/broadcast';
 import { savedSettings, savedMetadata } from './savedMedia';
-import { withCookieConsent } from './cookieConsent';
-import { app, clipboard, shell, type WebContents, webContents } from 'electron';
+import { needsPreviewHeaderCleanup } from './previewHeaders';
+import { app, clipboard, shell } from 'electron';
 import { randomUUID } from 'crypto';
 import { existsSync } from 'fs';
 import { stat } from 'fs/promises';
 import { join } from 'path';
 import type {
   DownloadHistoryEntry,
-  DownloadProgress,
   HistoryChangedEvent,
   HistoryListRequest,
   HistoryListResult,
@@ -21,13 +21,11 @@ import type {
 import { IPC_CHANNELS } from '../../shared/ipc';
 import { mergeExportSettings } from '../../shared/defaults';
 import {
-  canStartHistoryDirectDownload,
   isHistoryEntryEditable,
   isHistoryEntryVisible
 } from '../../shared/historyEntryCapabilities';
 import { BufferedJsonFile, loadJsonFileState } from '../utils/jsonFileState';
 import { fail, ok } from '../utils/ipcResult';
-import type { DownloadService } from './downloadService';
 
 const HISTORY_FILE = 'history.json';
 
@@ -76,6 +74,7 @@ function deserializeEntries(value: unknown): LoadedHistoryEntries {
       continue;
     }
     ids.add(entry.id);
+    if (needsPreviewHeaderCleanup(entry.metadata)) needsRewrite = true;
     const exportSettings = mergeExportSettings(entry.exportSettings);
     if (JSON.stringify(exportSettings) !== JSON.stringify(entry.exportSettings ?? null)) {
       needsRewrite = true;
@@ -272,90 +271,13 @@ export class HistoryService {
 
     Object.assign(entry, update, { status, updatedAt: now() });
     this.trimToLimit();
-    await this.flushAndBroadcast();
+    // A transient history write failure must not suppress the queue's terminal
+    // event or leave a successfully published item in the active queue.
+    await this.flushAndBroadcast().catch(() => {
+      console.warn('History write failed. Pending changes will be retried.');
+      this.persistence.scheduleWrite();
+    });
     return entry;
-  }
-
-  async startDownload(
-    sender: WebContents,
-    downloadService: Pick<DownloadService, 'isActive' | 'start'>,
-    entryId: string,
-    preferences?: () => DownloadHistoryEntry['settings']
-  ): Promise<IpcResult<DownloadProgress>> {
-    const entry = this.entries.find((candidate) => candidate.id === entryId);
-    if (!entry) {
-      return fail('NOT_FOUND', 'History entry not found.');
-    }
-
-    if (entry.metadata.playlist) {
-      return fail('VALIDATION_ERROR', 'Add playlist items to the queue before downloading.');
-    }
-
-    if (!canStartHistoryDirectDownload(entry.status)) {
-      return fail(
-        'VALIDATION_ERROR',
-        'Only fetched, failed, or cancelled history entries can be downloaded directly.'
-      );
-    }
-
-    if (downloadService.isActive()) {
-      return fail('BUSY', 'A download is already running.');
-    }
-
-    const previous = { ...entry };
-    this.promoteToStarted(entry);
-    try {
-      await this.flushAndBroadcast();
-    } catch {
-      Object.assign(entry, previous, {
-        logPath: previous.logPath,
-        outputPath: previous.outputPath,
-        error: previous.error,
-        queueItemId: previous.queueItemId
-      });
-      this.writeAndBroadcast();
-      return fail('PROCESS_FAILED', 'Could not save download history.');
-    }
-
-    let recordedLogPath: string | undefined;
-    const result = await downloadService
-      .start(
-        sender,
-        {
-          metadata: entry.metadata,
-          exportSettings: entry.exportSettings,
-          settings: preferences ? withCookieConsent(entry.settings, preferences()) : entry.settings,
-          outputPath: entry.exportSettings.savePath
-        },
-        {
-          onProgress: (progress) => {
-            if (recordedLogPath || !progress.logPath) {
-              return;
-            }
-
-            recordedLogPath = progress.logPath;
-            void this.attachLogPath(entry.id, progress.logPath).catch(() =>
-              this.persistence.scheduleWrite()
-            );
-          }
-        }
-      )
-      .catch(() => fail<DownloadProgress>('PROCESS_FAILED', 'Could not start the download.'));
-    // A diagnostic write failure must not turn a published file into a failed job.
-    if (result.ok) {
-      await this.update(entry.id, 'completed', {
-        outputPath: result.data.outputPath,
-        logPath: result.data.logPath
-      }).catch(() => this.persistence.scheduleWrite());
-      return result;
-    }
-
-    const status = result.error.code === 'CANCELLED' ? 'cancelled' : 'failed';
-    await this.update(entry.id, status, {
-      error: result.error.message,
-      logPath: result.error.details
-    }).catch(() => this.persistence.scheduleWrite());
-    return result;
   }
 
   remove(entryId: string): void {
@@ -494,28 +416,6 @@ export class HistoryService {
     return true;
   }
 
-  private promoteToStarted(entry: DownloadHistoryEntry): void {
-    Object.assign(entry, {
-      queueItemId: undefined,
-      status: 'started' as const,
-      outputPath: undefined,
-      logPath: undefined,
-      error: undefined,
-      updatedAt: now()
-    });
-  }
-
-  private async attachLogPath(entryId: string, logPath: string): Promise<void> {
-    const entry = this.entries.find((candidate) => candidate.id === entryId);
-    if (!entry || entry.logPath === logPath) {
-      return;
-    }
-
-    entry.logPath = logPath;
-    entry.updatedAt = now();
-    await this.flushAndBroadcast();
-  }
-
   private writeTrimmedAndBroadcast(): void {
     this.trimToLimit();
     this.writeAndBroadcast();
@@ -536,10 +436,6 @@ export class HistoryService {
       totalCount: this.visibleEntries(this.entries).length,
       ...(visibilityChanged && { visibilityChanged })
     };
-    for (const contents of webContents.getAllWebContents()) {
-      if (!contents.isDestroyed()) {
-        contents.send(IPC_CHANNELS.history.changed, event);
-      }
-    }
+    broadcast(IPC_CHANNELS.history.changed, event);
   }
 }

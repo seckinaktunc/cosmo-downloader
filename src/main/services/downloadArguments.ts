@@ -7,6 +7,7 @@ import type {
   VideoCodec
 } from '../../shared/types';
 import { isAudioOnlyFormat } from '../../shared/formatOptions';
+import { isSmallShareable } from '../../shared/exportPresets';
 import { selectVideoStreams } from '../../shared/sourceFormats';
 import {
   formatTimecode,
@@ -123,7 +124,7 @@ export function buildFfmpegTranscodeArgs(
   encoding: Encoding = request.settings.gpuVideoEncoding,
   processing?: ProcessingPlan
 ): string[] {
-  const args = ['-hide_banner', '-y'];
+  const args = ['-hide_banner', '-y', '-xerror'];
   const audioOnly = isAudioOnlyFormat(request.exportSettings.outputFormat);
   const videoEncoder =
     processing?.copyVideo && !trimRange
@@ -151,7 +152,19 @@ export function buildFfmpegTranscodeArgs(
     args.push('-vn', '-map', '0:a:0');
   } else {
     args.push('-map', '0:V:0?', '-map', '0:a:0?');
-    if (vaapi) args.push('-vf', 'format=nv12,hwupload');
+    const filters: string[] = [];
+    if (processing?.scaleHeight) {
+      filters.push(`scale=-2:'min(ih,${processing.scaleHeight})'`);
+    }
+    if (processing?.limitFrameRate) {
+      if (processing.preserveVariableRate) {
+        args.push('-fps_mode', 'vfr', '-enc_time_base:v', `1:${processing.limitFrameRate}`);
+      } else {
+        filters.push(`fps='min(source_fps,${processing.limitFrameRate})'`);
+      }
+    }
+    if (vaapi) filters.push('format=nv12', 'hwupload');
+    if (filters.length) args.push('-vf', filters.join(','));
     args.push('-c:v', videoEncoder);
     appendVideoEncoderOptions(args, videoEncoder);
     if (request.exportSettings.videoBitrate !== 'auto') {
@@ -164,6 +177,7 @@ export function buildFfmpegTranscodeArgs(
   }
 
   if (
+    !isSmallShareable(request.exportSettings) &&
     request.exportSettings.frameRate !== 'auto' &&
     !isAudioOnlyFormat(request.exportSettings.outputFormat) &&
     selectVideoStreams(request.metadata, request.exportSettings).rateMode === 'convert'

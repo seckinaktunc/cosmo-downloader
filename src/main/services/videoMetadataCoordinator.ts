@@ -1,5 +1,6 @@
+import { broadcast } from '../ipc/broadcast';
 import { withCookieConsent } from './cookieConsent';
-import { app, clipboard, webContents } from 'electron';
+import { app, clipboard } from 'electron';
 import { randomUUID } from 'crypto';
 import { existsSync, rmSync, statSync } from 'fs';
 import { join } from 'path';
@@ -22,9 +23,8 @@ type SharedFetchOperation = {
   cacheKey: string;
   normalizedUrl: string;
   settings: AppSettings;
-  visibleRequestIds: Set<string>;
+  subscribers: Map<string, (result: IpcResult<VideoMetadata>) => void>;
   hiddenOwner: boolean;
-  visibleAdopted: boolean;
   logOwnedByCache: boolean;
   logPath: string;
   promise: Promise<IpcResult<VideoMetadata>>;
@@ -51,14 +51,6 @@ type PreparedUrl =
 
 function now(): string {
   return new Date().toISOString();
-}
-
-function broadcast(channel: string, payload: unknown): void {
-  for (const contents of webContents.getAllWebContents()) {
-    if (!contents.isDestroyed()) {
-      contents.send(channel, payload);
-    }
-  }
 }
 
 function createCacheKey(
@@ -136,7 +128,10 @@ export class VideoMetadataCoordinator {
   private disposed = false;
   private clipboardPollTimer: NodeJS.Timeout | null = null;
   private clipboardDebounceTimer: NodeJS.Timeout | null = null;
+  private clipboardRevision = 0;
   private lastClipboardText?: string;
+  private autoPasteRevision = 0;
+  private lastPasteText?: string;
   private pendingClipboardUrl: string | null = null;
   private activeHiddenOperationId: string | null = null;
   private playlistPreview?: { requestId: string; browser: AppSettings['cookiesBrowser'] };
@@ -160,23 +155,35 @@ export class VideoMetadataCoordinator {
     const poll = async (): Promise<void> => {
       if (reading || this.disposed) return;
       const preferences = this.getSettings();
-      if (
-        !preferences.clipboardPrefetchEnabled &&
-        !(this.onCopiedLink && preferences.autoPasteLinks)
-      ) {
-        this.lastClipboardText = undefined;
-        return;
-      }
+      const prefetch = preferences.clipboardPrefetchEnabled;
+      const paste = this.onCopiedLink && preferences.autoPasteLinks;
+      if (!prefetch) this.lastClipboardText = undefined;
+      if (!paste) this.lastPasteText = undefined;
+      if (!prefetch && !paste) return;
       reading = true;
+      const revision = this.clipboardRevision;
+      const pasteRevision = this.autoPasteRevision;
       try {
         const value = await clipboard.readText();
         if (this.disposed) return;
-        const previous = this.lastClipboardText;
-        this.lastClipboardText = value;
-        if (previous !== undefined && previous !== value) this.onClipboardTextChanged(value);
+        const current = this.getSettings();
+        if (paste && current.autoPasteLinks && pasteRevision === this.autoPasteRevision) {
+          const previous = this.lastPasteText;
+          this.lastPasteText = value;
+          if (previous !== undefined && previous !== value) {
+            const url = extractFirstValidUrlFromText(value, true);
+            if (url) this.onCopiedLink?.(url);
+          }
+        }
+        if (prefetch && current.clipboardPrefetchEnabled && revision === this.clipboardRevision) {
+          const previous = this.lastClipboardText;
+          this.lastClipboardText = value;
+          if (previous !== undefined && previous !== value) this.onClipboardTextChanged(value);
+        }
       } catch {
         // The OS may temporarily deny clipboard access. Start fresh on recovery.
         this.lastClipboardText = undefined;
+        this.lastPasteText = undefined;
       } finally {
         reading = false;
       }
@@ -185,28 +192,47 @@ export class VideoMetadataCoordinator {
     this.clipboardPollTimer = setInterval(() => void poll(), this.clipboardPollMs);
   }
 
+  invalidateAutoPaste(): void {
+    this.autoPasteRevision++;
+    this.lastPasteText = undefined;
+  }
+
+  // A read or debounce begun before an opt-out must not be replayed by a
+  // quick opt-in or carry a link over to another browser's credentials.
+  invalidateClipboardPrefetch(): void {
+    this.clipboardRevision++;
+    if (this.clipboardDebounceTimer) clearTimeout(this.clipboardDebounceTimer);
+    this.clipboardDebounceTimer = null;
+    this.pendingClipboardUrl = null;
+    this.lastClipboardText = undefined;
+    const active = this.activeHiddenOperationId
+      ? this.operations.get(this.activeHiddenOperationId)
+      : undefined;
+    if (!active) return;
+    this.activeHiddenOperationId = null;
+    active.hiddenOwner = false;
+    if (active.subscribers.size === 0) this.stopOperation(active);
+  }
+
   cancel(requestId: string): void {
     const operationId = this.visibleRequestToOperation.get(requestId);
-    if (!operationId) {
-      this.metadataService.cancel(requestId);
-      return;
-    }
+    const operation = operationId && this.operations.get(operationId);
+    if (!operation) return;
+    operation.subscribers.get(requestId)?.({
+      ok: false,
+      error: { code: 'CANCELLED', message: 'Metadata request cancelled.' }
+    });
+    if (operation.subscribers.size === 0 && !operation.hiddenOwner) this.stopOperation(operation);
+  }
 
-    this.visibleRequestToOperation.delete(requestId);
-    const operation = this.operations.get(operationId);
-    if (!operation) {
-      this.metadataService.cancel(operationId);
-      return;
-    }
-
-    operation.visibleRequestIds.delete(requestId);
-    if (requestId !== operation.id) {
-      this.emitLifecycle(requestId, operation.normalizedUrl, operation.logPath, 'cancelled');
-    }
-
-    if (operation.visibleRequestIds.size === 0 && !operation.hiddenOwner) {
-      this.metadataService.cancel(operation.id);
-    }
+  private stopOperation(operation: SharedFetchOperation): void {
+    // Unlink this exact operation before cancellation. A retry may already be
+    // taking over its URL before the old child and its log writer close.
+    const entry = this.cache.get(operation.cacheKey);
+    if (entry?.state !== 'inflight' || entry.operation !== operation) return;
+    this.cache.delete(operation.cacheKey);
+    if (this.activeHiddenOperationId === operation.id) this.activeHiddenOperationId = null;
+    this.metadataService.cancel(operation.id);
   }
 
   playlistBrowser(requestId: string): AppSettings['cookiesBrowser'] | undefined {
@@ -220,6 +246,19 @@ export class VideoMetadataCoordinator {
         requestId: request.requestId,
         source: 'fresh',
         result: { ok: false, error: { code: 'CANCELLED', message: 'Application is closing.' } }
+      };
+    }
+    if (
+      this.visibleRequestToOperation.has(request.requestId) ||
+      this.operations.has(request.requestId)
+    ) {
+      return {
+        requestId: request.requestId,
+        source: 'fresh',
+        result: {
+          ok: false,
+          error: { code: 'VALIDATION_ERROR', message: 'This request is already running.' }
+        }
       };
     }
     const settings = withCookieConsent(request.settings, this.getSettings());
@@ -268,7 +307,7 @@ export class VideoMetadataCoordinator {
   hasClearableCacheEntries(): boolean {
     for (const entry of this.cache.values()) {
       if (entry.state === 'inflight') {
-        if (entry.operation.hiddenOwner && !entry.operation.visibleAdopted) {
+        if (entry.operation.hiddenOwner && entry.operation.subscribers.size === 0) {
           return true;
         }
         continue;
@@ -284,7 +323,7 @@ export class VideoMetadataCoordinator {
     const active = this.activeHiddenOperationId
       ? this.operations.get(this.activeHiddenOperationId)
       : undefined;
-    return active?.hiddenOwner && !active.visibleAdopted ? getFileSize(active.logPath) : 0;
+    return active?.hiddenOwner && active.subscribers.size === 0 ? getFileSize(active.logPath) : 0;
   }
 
   getClearableCacheSizeBytes(): number {
@@ -292,7 +331,7 @@ export class VideoMetadataCoordinator {
 
     for (const entry of this.cache.values()) {
       if (entry.state === 'inflight') {
-        if (entry.operation.hiddenOwner && !entry.operation.visibleAdopted) {
+        if (entry.operation.hiddenOwner && entry.operation.subscribers.size === 0) {
           sizeBytes += getFileSize(entry.operation.logPath);
         }
         continue;
@@ -313,15 +352,8 @@ export class VideoMetadataCoordinator {
 
     for (const [cacheKey, entry] of Array.from(this.cache.entries())) {
       if (entry.state === 'inflight') {
-        if (entry.operation.hiddenOwner && !entry.operation.visibleAdopted) {
-          this.metadataService.cancel(entry.operation.id);
-          if (entry.operation.logOwnedByCache) {
-            removeFile(entry.operation.logPath);
-          }
-          this.cache.delete(cacheKey);
-          if (this.activeHiddenOperationId === entry.operation.id) {
-            this.activeHiddenOperationId = null;
-          }
+        if (entry.operation.hiddenOwner && entry.operation.subscribers.size === 0) {
+          this.stopOperation(entry.operation);
         }
         continue;
       }
@@ -333,7 +365,6 @@ export class VideoMetadataCoordinator {
   async dispose(): Promise<void> {
     this.disposed = true;
     const pending = Array.from(this.operations.values(), (operation) => operation.promise);
-    for (const operation of this.operations.values()) this.metadataService.cancel(operation.id);
     if (this.clipboardPollTimer) {
       clearInterval(this.clipboardPollTimer);
       this.clipboardPollTimer = null;
@@ -346,12 +377,10 @@ export class VideoMetadataCoordinator {
 
     for (const [cacheKey, entry] of Array.from(this.cache.entries())) {
       if (entry.state === 'inflight') {
-        if (entry.operation.hiddenOwner && !entry.operation.visibleAdopted) {
-          if (entry.operation.logOwnedByCache) {
-            removeFile(entry.operation.logPath);
-          }
+        for (const complete of entry.operation.subscribers.values()) {
+          complete({ ok: false, error: { code: 'CANCELLED', message: 'Application is closing.' } });
         }
-        this.cache.delete(cacheKey);
+        this.stopOperation(entry.operation);
         continue;
       }
 
@@ -411,12 +440,8 @@ export class VideoMetadataCoordinator {
     } else {
       const existing = this.cache.get(cacheKey);
       if (existing?.state === 'inflight') {
-        if (existing.operation.hiddenOwner && !existing.operation.visibleAdopted) {
-          this.metadataService.cancel(existing.operation.id);
-          if (existing.operation.logOwnedByCache) {
-            removeFile(existing.operation.logPath);
-          }
-          this.cache.delete(cacheKey);
+        if (existing.operation.hiddenOwner && existing.operation.subscribers.size === 0) {
+          this.stopOperation(existing.operation);
         } else {
           return this.attachToOperation(requestId, existing.operation);
         }
@@ -450,13 +475,7 @@ export class VideoMetadataCoordinator {
       logOwnedByCache: false
     });
 
-    const result = await operation.promise;
-    return {
-      requestId,
-      source: 'fresh',
-      logPath: existsSync(operation.logPath) ? operation.logPath : undefined,
-      result: cloneResultForRequestId(result, requestId)
-    };
+    return this.attachToOperation(requestId, operation, 'fresh');
   }
 
   private consumeCachedEntry(
@@ -480,22 +499,32 @@ export class VideoMetadataCoordinator {
 
   private async attachToOperation(
     requestId: string,
-    operation: SharedFetchOperation
+    operation: SharedFetchOperation,
+    source: FetchMetadataResponse['source'] = 'prefetch_attach'
   ): Promise<FetchMetadataResponse> {
-    operation.visibleRequestIds.add(requestId);
     this.visibleRequestToOperation.set(requestId, operation.id);
-
     if (operation.hiddenOwner) {
-      operation.visibleAdopted = true;
       operation.logOwnedByCache = false;
     }
-
-    this.emitLifecycle(requestId, operation.normalizedUrl, operation.logPath, 'started');
-    const result = await operation.promise;
-
+    // Each subscriber gets a removable waiter. A race against the extractor
+    // promise would retain every cancelled waiter until the child exits.
+    const result = await new Promise<IpcResult<VideoMetadata>>((resolve) => {
+      operation.subscribers.set(requestId, (terminal) => {
+        operation.subscribers.delete(requestId);
+        this.visibleRequestToOperation.delete(requestId);
+        resolve(terminal);
+        this.emitLifecycle(
+          requestId,
+          operation.normalizedUrl,
+          operation.logPath,
+          toLifecycleState(terminal)
+        );
+      });
+      this.emitLifecycle(requestId, operation.normalizedUrl, operation.logPath, 'started');
+    });
     return {
       requestId,
-      source: 'prefetch_attach',
+      source,
       logPath: existsSync(operation.logPath) ? operation.logPath : undefined,
       result: cloneResultForRequestId(result, requestId)
     };
@@ -516,17 +545,12 @@ export class VideoMetadataCoordinator {
       cacheKey,
       normalizedUrl,
       settings,
-      visibleRequestIds: options.hiddenOwner ? new Set<string>() : new Set<string>([operationId]),
+      subscribers: new Map(),
       hiddenOwner: options.hiddenOwner,
-      visibleAdopted: false,
       logOwnedByCache: options.logOwnedByCache,
       logPath: join(this.logsDirectory, `${operationId}.log`),
       promise: Promise.resolve({ ok: false, error: { code: 'UNKNOWN', message: 'Not started.' } })
     };
-
-    if (!options.hiddenOwner) {
-      this.visibleRequestToOperation.set(operationId, operationId);
-    }
 
     this.operations.set(operationId, operation);
     this.cache.set(cacheKey, { state: 'inflight', operation });
@@ -536,28 +560,16 @@ export class VideoMetadataCoordinator {
 
     operation.promise = this.metadataService
       .fetch(operationId, normalizedUrl, settings)
+      .catch((): IpcResult<VideoMetadata> => ({
+        ok: false,
+        error: { code: 'PROCESS_FAILED', message: 'Metadata extraction failed.' }
+      }))
       .then((result) => {
         if (this.activeHiddenOperationId === operationId) {
           this.activeHiddenOperationId = null;
         }
 
-        for (const visibleRequestId of Array.from(operation.visibleRequestIds)) {
-          if (visibleRequestId !== operationId) {
-            const stillAttached =
-              this.visibleRequestToOperation.get(visibleRequestId) === operation.id;
-            if (stillAttached) {
-              this.emitLifecycle(
-                visibleRequestId,
-                operation.normalizedUrl,
-                operation.logPath,
-                toLifecycleState(result)
-              );
-            }
-            this.visibleRequestToOperation.delete(visibleRequestId);
-          } else if (!operation.hiddenOwner) {
-            this.visibleRequestToOperation.delete(visibleRequestId);
-          }
-        }
+        for (const complete of operation.subscribers.values()) complete(result);
 
         const owner = this.cache.get(cacheKey);
         if (
@@ -571,7 +583,7 @@ export class VideoMetadataCoordinator {
           }
 
           const currentEntry = this.cache.get(cacheKey);
-          if (currentEntry?.state === 'inflight' && currentEntry.operation.id === operation.id) {
+          if (currentEntry?.state === 'inflight' && currentEntry.operation === operation) {
             this.cache.delete(cacheKey);
           }
           return result;
@@ -601,7 +613,6 @@ export class VideoMetadataCoordinator {
     // Automatic actions may issue a network request. Never expand bare words
     // or filenames to web addresses without an explicit user paste.
     const candidateUrl = extractFirstValidUrlFromText(text, true);
-    if (settings.autoPasteLinks && candidateUrl) this.onCopiedLink?.(candidateUrl);
     if (!settings.clipboardPrefetchEnabled) {
       if (this.clipboardDebounceTimer) {
         clearTimeout(this.clipboardDebounceTimer);
@@ -625,15 +636,18 @@ export class VideoMetadataCoordinator {
       clearTimeout(this.clipboardDebounceTimer);
     }
 
+    const browser = settings.cookiesBrowser;
     this.clipboardDebounceTimer = setTimeout(() => {
       this.clipboardDebounceTimer = null;
       const latestSettings = this.getSettings();
-      if (!latestSettings.clipboardPrefetchEnabled || this.pendingClipboardUrl == null) {
-        return;
-      }
-
       const pendingUrl = this.pendingClipboardUrl;
       this.pendingClipboardUrl = null;
+      if (
+        !latestSettings.clipboardPrefetchEnabled ||
+        latestSettings.cookiesBrowser !== browser ||
+        !pendingUrl
+      )
+        return;
       void this.prefetchFromClipboard(pendingUrl, latestSettings);
     }, this.prefetchDebounceMs);
   }
@@ -656,13 +670,8 @@ export class VideoMetadataCoordinator {
         ? this.operations.get(this.activeHiddenOperationId)
         : null;
     if (activeHiddenOperation && activeHiddenOperation.cacheKey !== cacheKey) {
-      if (activeHiddenOperation.hiddenOwner && !activeHiddenOperation.visibleAdopted) {
-        this.metadataService.cancel(activeHiddenOperation.id);
-        if (activeHiddenOperation.logOwnedByCache) {
-          removeFile(activeHiddenOperation.logPath);
-        }
-        this.cache.delete(activeHiddenOperation.cacheKey);
-        this.activeHiddenOperationId = null;
+      if (activeHiddenOperation.hiddenOwner && activeHiddenOperation.subscribers.size === 0) {
+        this.stopOperation(activeHiddenOperation);
       } else {
         return;
       }

@@ -33,7 +33,7 @@ export function Section({
     <Collapsible
       open={expanded?.[name] ?? true}
       onOpenChange={(open) => {
-        if (expanded) void update({ preferencesSectionsExpanded: { ...expanded, [name]: open } });
+        if (expanded) void update({ preferencesSectionsExpanded: { [name]: open } });
       }}
     >
       <CollapsibleTrigger asChild>

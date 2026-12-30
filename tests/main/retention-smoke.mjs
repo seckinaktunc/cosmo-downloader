@@ -122,6 +122,8 @@ if (!process.versions.electron) {
   const port = Number(process.env.COSMO_TEST_MEDIA_PORT || process.env.COSMO_TEST_STALL_PORT);
   const settings = {
     simultaneousDownloads: 2,
+    recordHistory: true,
+    removeCompletedItems: true,
     ...read('settings'),
     desktopNotifications: success,
     lastNotifiedAppVersion: app.getVersion(),
@@ -149,23 +151,31 @@ if (!process.versions.electron) {
     createdAt: stamp,
     updatedAt: stamp,
     metadata: { requestId: 'id-' + n, title: 'Sample ' + n, url: 'https://example.invalid/' + n },
-    exportSettings: { outputFormat: 'mp3' },
+    exportSettings: { outputFormat: port || n % 2 ? 'mp3' : 'mp4' },
     settings
   }));
   if (port) {
     assert.ok(Number.isInteger(port) && port > 0 && port < 65536);
-    write(
-      'queue',
-      rows.slice(0, 2).map((row, i) => ({
-        ...row,
-        status: 'pending',
-        metadata: {
-          ...row.metadata,
-          title: 'Fixture',
-          url: 'http://127.0.0.1:' + port + (success ? '/valid-' : '/') + i + '.mp4'
-        }
-      }))
-    );
+    const jobs = rows.slice(0, 2).map((row, i) => ({
+      ...row,
+      status: 'pending',
+      metadata: {
+        ...row.metadata,
+        title: 'Fixture',
+        url: 'http://127.0.0.1:' + port + (success ? '/valid-' : '/') + i + '.mp4'
+      }
+    }));
+    if (success) {
+      // Requeue one partially recovered history record over real IPC. Neither
+      // the duplicate ID nor invalid metadata may replace the usable record.
+      const fetched = { ...jobs[1], status: 'fetched' };
+      write('history', [
+        fetched,
+        { ...fetched, metadata: jobs[0].metadata },
+        { id: 'bad', metadata: {} }
+      ]);
+      write('queue', [jobs[0]]);
+    } else write('queue', jobs);
   } else {
     write('history', [...rows, { id: 'damaged', metadata: {} }]);
     write('queue', [{ ...rows[0], status: 'active' }]);
@@ -213,6 +223,7 @@ if (!process.versions.electron) {
       write('verified', { ok: true });
     });
   }
+  let previousWindow;
   app.on('browser-window-created', (_, win) => {
     win.show = win.showInactive = () => {};
     const c = win.webContents;
@@ -225,6 +236,28 @@ if (!process.versions.electron) {
       try {
         await delay(300);
         if (port) {
+          if (previousWindow) {
+            assert.ok(previousWindow.isDestroyed());
+            const snapshot = await call('queue.get()');
+            assert.deepEqual(snapshot.run, { position: 2, total: 2 });
+            assert.equal(snapshot.items.length, 2);
+            for (const item of snapshot.items) {
+              assert.equal(item.status, 'active');
+              assert.equal(snapshot.progressById[item.id].queuedItemId, item.id);
+            }
+            console.log('Replacement window recovered both active transfers and their progress.');
+            app.quit();
+            return;
+          }
+          if (success) {
+            const recovered = await call('history.get({offset:0,limit:0,includeEntryId:"row-1"})');
+            assert.equal(recovered.totalCount, 1);
+            assert.deepEqual(recovered.selectedEntry.metadata.formats, []);
+            assert.ok(recovered.selectedEntry.metadata.url.endsWith('/valid-1.mp4'));
+            const queued = await call('history.requeue({entryId:"row-1"})');
+            assert.equal(queued.items.length, 2);
+            assert.equal(queued.items[1].historyEntryId, 'row-1');
+          }
           await call('queue.start()');
           const deadline = Date.now() + 30000;
           if (success) {
@@ -265,7 +298,16 @@ if (!process.versions.electron) {
             assert.ok(Date.now() < deadline, 'Timed out waiting for both transfers');
             await delay(100);
           }
-          app.quit();
+          // Model platforms that stay resident after the last window closes.
+          // Create the replacement through the real app activation handler.
+          previousWindow = win;
+          const listeners = app.rawListeners('window-all-closed');
+          app.removeAllListeners('window-all-closed');
+          app.once('window-all-closed', () => {
+            for (const listener of listeners) app.on('window-all-closed', listener);
+            setImmediate(() => app.emit('activate'));
+          });
+          win.destroy();
           return;
         }
         const old = await call('history.get({offset:0,limit:1})');
@@ -300,13 +342,34 @@ if (!process.versions.electron) {
         assert.equal((await call('history.get({offset:0,limit:1})')).storedCount, 500);
         assert.equal(prompts.length, 2);
         assert.equal(existsSync(log), true);
+        // Quit immediately after IPC acknowledgement, before disk debounce.
+        const exportSettings = { ...old.entries[0].exportSettings, outputFormat: 'mp3' };
+        await Promise.all([
+          call(
+            'queue.updateExportSettings(' +
+              JSON.stringify({ itemId: 'row-0', exportSettings }) +
+              ')'
+          ),
+          call(
+            'history.updateExportSettings(' +
+              JSON.stringify({ entryId: 'row-0', exportSettings }) +
+              ')'
+          )
+        ]);
         app.once('will-quit', () => {
           const records = read('history');
           assert.equal(records.length, 500);
           assert.equal(records[0].status, 'cancelled');
-          assert.equal(records[499].exportSettings.outputFormat, 'mp3');
+          for (const [index, record] of records.entries()) {
+            assert.equal(record.id, rows[index].id);
+            assert.equal(
+              record.exportSettings.outputFormat,
+              index === 0 ? 'mp3' : rows[index].exportSettings.outputFormat
+            );
+          }
           assert.equal(read('settings').historyLimitItems, 500);
           assert.equal(read('queue')[0].status, 'paused');
+          assert.equal(read('queue')[0].exportSettings.outputFormat, 'mp3');
           write('verified', { ok: true });
           console.log(
             'Reset retained 600 entries. Cancel retained 600. Confirmation removed 100. Shutdown committed 500.'

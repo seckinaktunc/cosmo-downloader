@@ -44,6 +44,7 @@
     "choose": "Choose",
     "pin": "Always on top",
     "titleBar": "Window title bar",
+    "moreInformation": "More information",
     "compactMode": "Compact mode",
     "deleteCount": "Delete ({{count}})",
     "itemActions": "Actions for {{title}}",
@@ -444,6 +445,14 @@
     "duplicateTitle": "Add duplicate?",
     "duplicateMessage": "This video is already in the queue. Add another copy with the current settings?",
     "itemActions": "Queue item actions",
+    "drag": {
+      "role": "Sortable item",
+      "instructions": "Press Space to start reordering. Use the up and down arrow keys to move, Space to drop, or Escape to cancel.",
+      "start": "Reordering. Items to move: {{quantity}}. Current position {{position}} of {{total}}.",
+      "move": "Position {{position}} of {{total}}.",
+      "drop": "Dropped at position {{position}} of {{total}}.",
+      "cancel": "Reordering cancelled."
+    },
     "actions": {
       "reorder": "Reorder {{title}}",
       "pause": "Pause Queue",

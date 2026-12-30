@@ -7,6 +7,41 @@ import {
 } from '@main/services/progressParser';
 
 describe('progress parser', () => {
+  it.each(['', 'NA', 'None', '0.0%', '  %'])(
+    'preserves bytes without inventing a fraction for %s',
+    (raw) => {
+      const parse = createYtdlpProgressParser();
+      expect(parse(`cosmo-download|${raw}|3KB/s|NA|100|NA|v`)).toMatchObject({
+        percentage: undefined,
+        speed: '3KB/s',
+        downloadedBytes: 100,
+        totalBytes: undefined
+      });
+      expect(parse('cosmo-download|12%|3KB/s|NA|120|NA|v')?.percentage).toBe(12);
+      expect(parse('cosmo-download|100%|NA|00:00|1024|NA|v')?.percentage).toBe(100);
+    }
+  );
+
+  it('preserves a measured zero and uses byte counts if a total is available', () => {
+    const parse = createYtdlpProgressParser();
+    expect(parse('cosmo-download|0.0%|NA|NA|1|100000|v')?.percentage).toBe(0);
+    expect(parse('cosmo-download|NA|NA|NA|25000|100000|v')?.percentage).toBe(25);
+  });
+
+  it('keeps the aggregate unknown during an unbounded stream and uses available format sizes', () => {
+    const parse = createYtdlpProgressParser();
+    parse('cosmo-formats|[{"format_id":"v","filesize":300},{"format_id":"a"}]');
+    expect(parse('cosmo-download|100%|NA|NA|300|300|v')?.percentage).toBe(50);
+    expect(parse('cosmo-download|0%|2KB/s|NA|25|NA|a')).toMatchObject({
+      percentage: undefined,
+      downloadedBytes: 325,
+      eta: undefined
+    });
+    expect(parse('cosmo-download|100%|NA|00:00|100|100|a')?.percentage).toBe(100);
+    parse('cosmo-formats|[{"format_id":"v","filesize":300},{"format_id":"a","filesize":100}]');
+    expect(parse('cosmo-download|NA|2KB/s|NA|150|NA|v')?.percentage).toBe(37.5);
+  });
+
   it('estimates processing time from the speed and media time of the same FFmpeg record', () => {
     const start = parseFfmpegProgressChunk('', 'out_time_ms=5000000\r\nspe', 20);
     expect(start.progress).toBeUndefined();
@@ -105,6 +140,29 @@ describe('progress parser', () => {
     expect(parse('cosmo-download|100%|NA|00:00|100|100|a|NA')?.eta).toBe('00:00');
     parse('cosmo-formats|[{"format_id":"v"},{"format_id":"a"}]');
     expect(parse('cosmo-download|100%|20B/s|00:00|300|300|v|20')?.eta).toBeUndefined();
+  });
+
+  it('holds transfer progress when a stream stalls, retries and resumes', () => {
+    const parse = createYtdlpProgressParser();
+    parse('cosmo-formats|[{"format_id":"v","filesize":300},{"format_id":"a","filesize":100}]');
+    const resumed = [
+      'cosmo-download|100%|20B/s|00:00|300|300|v|20',
+      'cosmo-download|20%|10B/s|00:08|20|100|a|10',
+      'cosmo-download|20%|0B/s|00:00|20|100|a|0',
+      'cosmo-download|0%|NA|NA|0|100|a|NA',
+      'cosmo-download|40%|30B/s|00:02|40|100|a|30',
+      'cosmo-download|100%|NA|00:00|100|100|a|NA'
+    ].map((line) => parse(line));
+    expect(resumed.map((r) => r?.percentage)).toEqual([75, 80, 80, 80, 85, 100]);
+    expect(resumed.map((r) => r?.downloadedBytes)).toEqual([300, 320, 320, 320, 340, 400]);
+    expect(resumed.map((r) => r?.eta)).toEqual([
+      '0:05',
+      '0:08',
+      undefined,
+      undefined,
+      '0:02',
+      '00:00'
+    ]);
   });
 
   it('clamps parsed percentages', () => {

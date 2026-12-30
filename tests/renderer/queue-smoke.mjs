@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
 // Run after the production build with node tests/renderer/queue-smoke.mjs.
+// Set COSMO_HISTORY_PROFILE=1 to profile 100, 500, 1,000 and 5,000 loaded history rows.
 // Reuse the isolated smoke profile, renderer and preload. IPC stays in memory.
 import assert from 'node:assert/strict';
+import { exerciseRenderer } from './interaction-smoke.mjs';
 import { writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,7 +11,11 @@ import { fileURLToPath } from 'node:url';
 
 if (!process.versions.electron) {
   const { runSmoke, smokeTarget } = await import('../../scripts/verify-smoke.mjs');
-  await runSmoke({ ...smokeTarget(false), entry: fileURLToPath(import.meta.url) });
+  await runSmoke({
+    ...smokeTarget(false),
+    timeoutMs: 180_000,
+    entry: fileURLToPath(import.meta.url)
+  });
 } else {
   const { app, BrowserWindow, ipcMain, session } = await import('electron');
   const profile = process.env.COSMO_SMOKE_PROFILE;
@@ -196,6 +202,7 @@ if (!process.versions.electron) {
         height,
         extent
       });
+      await exerciseRenderer({ web, ipcMain, items, settings, snapshot, run, wait, item, list });
       await writeFile(join(profile, 'verified.json'), JSON.stringify({ ok: true }), { flag: 'wx' });
       app.exit(0);
     } catch (error) {

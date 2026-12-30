@@ -1,4 +1,5 @@
 import { fetchRemoteImage, validateRemoteImageUrl } from './remoteImage';
+import { normalizePreviewHeaders } from './previewHeaders';
 import type {
   FetchScrubPreviewFragmentRequest,
   FetchScrubPreviewFragmentResult,
@@ -20,29 +21,6 @@ type SucceededFragmentCacheEntry = {
 };
 
 type FragmentCacheEntry = InflightFragmentCacheEntry | SucceededFragmentCacheEntry;
-
-function normalizeHeaders(
-  headers: ScrubPreviewHeaders | undefined
-): ScrubPreviewHeaders | undefined {
-  if (!headers) {
-    return undefined;
-  }
-
-  const entries = Object.entries(headers)
-    .filter((entry): entry is [string, string] => {
-      const [key, value] = entry;
-      return (
-        /^(accept|accept-language|user-agent|referer|origin)$/i.test(key) &&
-        typeof value === 'string' &&
-        value.trim().length > 0 &&
-        value.length <= 8192 &&
-        !/[\r\n]/.test(value)
-      );
-    })
-    .sort(([left], [right]) => left.localeCompare(right));
-
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
-}
 
 function createCacheKey(url: string, headers: ScrubPreviewHeaders | undefined): string {
   return `${url}\u001f${JSON.stringify(headers ?? {})}`;
@@ -104,7 +82,7 @@ export class ScrubPreviewService {
       return fail('VALIDATION_ERROR', 'Scrub preview URL must be HTTP or HTTPS.');
     }
 
-    const headers = normalizeHeaders(request.headers);
+    const headers = normalizePreviewHeaders(request.headers);
     const cacheKey = createCacheKey(url.toString(), headers);
     const cached = this.fragmentCache.get(cacheKey);
     if (cached) {

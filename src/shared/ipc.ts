@@ -41,11 +41,6 @@ export const IPC_CHANNELS = {
     getCacheSummary: 'video:get-cache-summary',
     clearCache: 'video:clear-cache'
   },
-  download: {
-    start: 'download:start',
-    cancel: 'download:cancel',
-    progress: 'download:progress'
-  },
   logs: {
     latest: 'logs:latest',
     read: 'logs:read',
@@ -81,7 +76,6 @@ export const IPC_CHANNELS = {
     recordFetch: 'history:record-fetch',
     updateExportSettings: 'history:update-export-settings',
     requeue: 'history:requeue',
-    startDownload: 'history:start-download',
     getFileSize: 'history:get-file-size',
     openOutput: 'history:open-output',
     openMedia: 'history:open-media',

@@ -40,7 +40,9 @@ export function SearchBar({ isWindows }: { isWindows: boolean }): React.JSX.Elem
   const { clipboardUrl, refreshClipboard } = useClipboardUrl(empty);
   const isLink = kind === 'url';
   const autoFetchKey =
-    !saved && classifyInput(url) === 'url' ? getMetadataAutoFetchKey(url, settings) : null;
+    !saved && composition === undefined && search.draft === null && classifyInput(url) === 'url'
+      ? getMetadataAutoFetchKey(url, settings)
+      : null;
   const placeholder = t('mediaSearch.placeholder');
   const visible =
     search.open &&
@@ -63,7 +65,7 @@ export function SearchBar({ isWindows }: { isWindows: boolean }): React.JSX.Elem
     const timer = window.setTimeout(() => {
       const current = useSettingsStore.getState().settings;
       const video = useVideoStore.getState();
-      if (!current || video.url !== url) return;
+      if (!current || video.url !== url || useSearchStore.getState().draft !== null) return;
       // Explicit retries and automatic fetches share one request key. The
       // debounce must not restart a retry or replace its result and edits.
       if (video.fetchKey === autoFetchKey) return;
@@ -85,7 +87,12 @@ export function SearchBar({ isWindows }: { isWindows: boolean }): React.JSX.Elem
     const shortcut = getSearchShortcut(next);
     const text = shortcut?.query ?? next;
     if (classifyInput(text) === 'url') commitLink(text);
-    else search.edit(text, shortcut?.provider);
+    else {
+      // A draft replacing an unsaved URL invalidates both its debounce and
+      // any outstanding fetch. A saved selection can coexist with a query.
+      if (!saved && url) commitLink('');
+      search.edit(text, shortcut?.provider);
+    }
   }
 
   function focusInput(): void {
@@ -202,9 +209,10 @@ export function SearchBar({ isWindows }: { isWindows: boolean }): React.JSX.Elem
           className="ps-3"
           value={composition ?? value}
           onChange={(event) => {
-            if ((event.nativeEvent as InputEvent).isComposing)
+            if ((event.nativeEvent as InputEvent).isComposing) {
+              if (!saved && url && event.currentTarget.value !== url) commitLink('');
               setComposition(event.currentTarget.value);
-            else change(event.currentTarget.value);
+            } else change(event.currentTarget.value);
           }}
           onPaste={(event) => {
             const field = event.currentTarget;

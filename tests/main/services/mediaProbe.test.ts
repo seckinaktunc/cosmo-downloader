@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
 import type { ExportSettings } from '@shared/types';
 import {
+  assertProcessedDuration,
+  assertReadableTail,
   assertSelectedCodecs,
   audioCodecMatches,
   verifySelectedCodecs,
@@ -24,6 +26,54 @@ function stream(codec_type: 'audio' | 'video', codec_name: string): MediaProbeSt
 const h264AacProbe: MediaProbeResult = {
   streams: [stream('video', 'h264'), stream('audio', 'aac')]
 };
+
+describe('media duration verification', () => {
+  const source = {
+    streams: [
+      { ...stream('video', 'h264'), duration: '8' },
+      { ...stream('audio', 'aac'), duration: '3', start_time: '1' }
+    ],
+    format: { duration: '8' }
+  };
+
+  it('compares overlapping tracks individually and accepts encoder padding', () => {
+    const trim = { startSeconds: 3, endSeconds: 7 };
+    const video = { ...stream('video', 'h264'), duration: '3.96' };
+    const audio = { ...stream('audio', 'aac'), duration: '1.023' };
+    expect(() => assertProcessedDuration(source, { streams: [video, audio] }, trim)).not.toThrow();
+    expect(() => assertProcessedDuration(source, { streams: [video, audio] }, null)).toThrow(
+      /video/
+    );
+    const short = { ...audio, duration: '0.23' };
+    expect(() => assertProcessedDuration(source, { streams: [video, short] }, trim)).toThrow(
+      /audio/
+    );
+  });
+
+  it('checks remuxed duration when only its container reports a length', () => {
+    expect(() =>
+      assertProcessedDuration(
+        source,
+        {
+          streams: h264AacProbe.streams,
+          format: { duration: '3.92' }
+        },
+        null
+      )
+    ).toThrow(/video/);
+  });
+
+  it('skips a tail seek for unbounded media or missing durations', async () => {
+    for (const duration of [undefined, 'N/A', '0']) {
+      const live = {
+        streams: [{ ...stream('video', 'h264'), start_time: '20', duration }],
+        format: { format_name: 'mov,mp4', duration }
+      };
+      await expect(assertReadableTail('unused', 'unused', live)).resolves.toBeUndefined();
+      expect(() => assertProcessedDuration(live, source, null)).not.toThrow();
+    }
+  });
+});
 
 describe('codec verification', () => {
   it('matches h264, avc1, and avc as H.264', () => {

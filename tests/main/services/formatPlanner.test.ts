@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultSettings, DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
+import { videoPresets } from '@shared/exportPresets';
+import { buildFfmpegTranscodeArgs } from '@main/services/downloadArguments';
 import type { DownloadStartRequest, ExportSettings } from '@shared/types';
 import type { MediaProbeResult } from '@main/services/mediaProbe';
 import {
+  assertPresetLimits,
   assertRequiredStreams,
   createDownloadPlan,
   matchesContainer,
@@ -48,6 +51,48 @@ function probe(video = 'h264', audio = 'aac', container = 'mov,mp4'): MediaProbe
 }
 
 describe('download selection', () => {
+  const preset = videoPresets.find((entry) => entry.id === 'small-shareable')!;
+
+  it('prefers a fitting source, retains the cap even when only a larger source exists and leaves manual filters strict', () => {
+    const req = request(preset.settings);
+    const selector = (): string =>
+      createDownloadPlan(req.metadata, req.exportSettings).formatSelector;
+    expect(selector()).toContain('bestvideo[height=1080]+bestaudio');
+    expect(selector()).toMatch(/\/bestvideo\+bestaudio\/best\/bestvideo$/);
+    req.metadata.formats.push({ id: 'fit', extension: 'mp4', height: 480, fps: 30 });
+    expect(selector()).toContain('bestvideo[height=480][fps=30]+bestaudio');
+    req.exportSettings.resolution = 480;
+    expect(selector()).not.toContain('/bestvideo+bestaudio');
+  });
+
+  it('uses the probed display height and FPS for the preset, applying filters before hardware upload', () => {
+    const req = request(preset.settings);
+    const media = probe();
+    const video = media.streams[0];
+    Object.assign(video, {
+      width: 1280,
+      height: 720,
+      avg_frame_rate: '30000/1001',
+      side_data_list: [{ rotation: -90 }]
+    });
+    const plan = (): ReturnType<typeof planProcessing> =>
+      planProcessing(req, 'source.mp4', media, false);
+    expect(plan()).toMatchObject({ scaleHeight: 720, limitFrameRate: undefined });
+    expect(() => assertPresetLimits(req.exportSettings, media)).toThrow(/preset/);
+    video.avg_frame_rate = '60000/1001';
+    const args = buildFfmpegTranscodeArgs(req, 'source.mp4', 'export.mp4', null, 'vaapi', plan());
+    const filter = args[args.indexOf('-vf') + 1];
+    expect(filter).toMatch(/^scale=.*720.*fps=.*30.*format=nv12,hwupload$/);
+    expect(args).not.toContain('-r');
+    expect(args).toContain('-xerror');
+    video.side_data_list = [];
+    expect(plan()).toMatchObject({ scaleHeight: undefined, limitFrameRate: 30 });
+    expect(() => assertPresetLimits(req.exportSettings, media)).toThrow(/preset/);
+    video.avg_frame_rate = '24/1';
+    expect(plan()).toMatchObject({ scaleHeight: undefined, limitFrameRate: undefined });
+    expect(() => assertPresetLimits(req.exportSettings, media)).not.toThrow();
+  });
+
   it('allows a compatible intermediate for ambiguous stream selections', () => {
     const req = request({ resolution: 1080 });
     expect(createDownloadPlan(req.metadata, req.exportSettings)).toMatchObject({
@@ -99,6 +144,27 @@ describe('processing based on downloaded streams', () => {
         copyVideo: true,
         copyAudio: true
       });
+    }
+  );
+
+  it('requires a matching document type when the demuxer accepts both WebM and Matroska', () => {
+    const ambiguity = probe('vp9', 'opus', 'matroska,webm');
+    expect(matchesContainer('source.webm', ambiguity, 'webm')).toBe(false);
+    for (const matroskaDocType of ['matroska', 'webm'] as const) {
+      const detected = { ...ambiguity, matroskaDocType };
+      expect(matchesContainer('source.webm', detected, 'webm')).toBe(matroskaDocType === 'webm');
+      expect(matchesContainer('source.mkv', detected, 'mkv')).toBe(matroskaDocType === 'matroska');
+    }
+  });
+
+  it.each(['vp9', 'av1'] as const)(
+    'does not fabricate requested audio for a silent %s source',
+    (videoCodec) => {
+      for (const audioCodec of ['opus', 'vorbis'] as const) {
+        const req = request({ outputFormat: 'webm', videoCodec, audioCodec });
+        req.metadata.audioCodecs = [];
+        expect(() => assertRequiredStreams(req, probe(videoCodec, ''))).toThrow(/audio stream/);
+      }
     }
   );
 

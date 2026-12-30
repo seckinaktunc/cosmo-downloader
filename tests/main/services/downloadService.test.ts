@@ -371,9 +371,10 @@ describe('buildYtDlpArgs', () => {
 });
 
 describe('createFinalDestinationPath', () => {
-  it('wraps an explicit Windows-style output filename in a same-named folder', () => {
-    expect(createFinalDestinationPath('C:\\Downloads', 'myVideo1', 'mp4', true)).toBe(
-      'C:\\Downloads\\myVideo1\\myVideo1.mp4'
+  it('wraps an explicit output filename in a same-named folder on the host filesystem', () => {
+    const downloads = join(createTempDirectory(), 'Downloads');
+    expect(createFinalDestinationPath(downloads, 'myVideo1', 'mp4', true)).toBe(
+      join(downloads, 'myVideo1', 'myVideo1.mp4')
     );
   });
 

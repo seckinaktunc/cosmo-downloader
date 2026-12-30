@@ -44,6 +44,7 @@
     "choose": "Seç",
     "pin": "Her zaman üstte",
     "titleBar": "Pencere başlık çubuğu",
+    "moreInformation": "Daha fazla bilgi",
     "compactMode": "Kompakt mod",
     "deleteCount": "Sil ({{count}})",
     "itemActions": "{{title}} için işlemler",
@@ -444,6 +445,14 @@
     "duplicateTitle": "Kopya eklensin mi?",
     "duplicateMessage": "Bu video zaten kuyrukta. Geçerli ayarlarla başka bir kopya eklensin mi?",
     "itemActions": "Kuyruk öğesi işlemleri",
+    "drag": {
+      "role": "Sırası değiştirilebilir öğe",
+      "instructions": "Sıralamaya başlamak için Boşluk tuşuna basın. Taşımak için yukarı ve aşağı ok tuşlarını, bırakmak için Boşluk, iptal etmek için Esc tuşunu kullanın.",
+      "start": "Sıralama başladı. Taşınacak öğe sayısı {{quantity}}. {{total}} öğe içinde {{position}}. sıradasınız.",
+      "move": "{{total}} öğe içinde {{position}}. sıra.",
+      "drop": "{{total}} öğe içinde {{position}}. sıraya bırakıldı.",
+      "cancel": "Sıralama iptal edildi."
+    },
     "actions": {
       "reorder": "{{title}} öğesini taşı",
       "pause": "Kuyruğu Duraklat",

@@ -12,7 +12,7 @@ import {
 } from '../../shared/search';
 import type { IpcResult } from '../../shared/types';
 import { fail, ok } from '../utils/ipcResult';
-import { BufferedJsonFile, loadJsonFileState } from '../utils/jsonFileState';
+import { loadJsonFileState, replaceFile, toPrettyJson } from '../utils/jsonFileState';
 import { killProcessTree, spawnProcess } from '../utils/process';
 import type { BinaryService } from './binaryService';
 import type { HistoryService } from './historyService';
@@ -37,7 +37,7 @@ function readSettings(value: unknown, limit = MAX_RECENT_SEARCHES): SearchSettin
 
 export class SearchService {
   private settings?: SearchSettings;
-  private readonly file: BufferedJsonFile<SearchSettings>;
+  private writes = Promise.resolve();
   private children = new Set<Promise<void>>();
   private active?: { requestId: string; cancel: () => void };
 
@@ -47,9 +47,7 @@ export class SearchService {
     private readonly history: Pick<HistoryService, 'get' | 'getVisibility'>,
     private readonly path: string,
     private readonly recentLimit: () => number = () => MAX_RECENT_SEARCHES
-  ) {
-    this.file = new BufferedJsonFile(path, { getValue: () => this.getSettings() });
-  }
+  ) {}
 
   getSettings(): SearchSettings {
     this.settings ??= loadJsonFileState(this.path, {
@@ -60,9 +58,15 @@ export class SearchService {
   }
 
   async saveSettings(settings: SearchSettings): Promise<IpcResult<null>> {
-    this.settings = readSettings(settings, this.recentLimit());
+    this.getSettings();
+    const next = readSettings(settings, this.recentLimit());
+    const write = this.writes.then(async () => {
+      await replaceFile(this.path, toPrettyJson(next));
+      this.settings = next;
+    });
+    this.writes = write.catch(() => undefined);
     try {
-      await this.file.flushNow();
+      await write;
       return ok(null);
     } catch {
       return fail('UNKNOWN', 'Unable to save search preferences.');
@@ -124,9 +128,12 @@ export class SearchService {
       void closed.then(() => this.children.delete(closed));
       return await new Promise<IpcResult<SearchPage>>((resolve) => {
         let stdout = '';
+        let stdoutBytes = 0;
+        const maxPageBytes = 2 * 1024 * 1024;
         const finish = (result: IpcResult<SearchPage>): void => {
           if (this.active !== job) return;
           clearTimeout(timer);
+          stdout = '';
           this.active = undefined;
           resolve(result);
         };
@@ -145,6 +152,13 @@ export class SearchService {
         child.stderr.resume();
         child.stdout.setEncoding('utf8');
         child.stdout.on('data', (data: string) => {
+          if (this.active !== job) return;
+          stdoutBytes += Buffer.byteLength(data);
+          if (stdoutBytes > maxPageBytes) {
+            finish(fail('PROCESS_FAILED', 'Search response exceeds the size limit.'));
+            killProcessTree(child);
+            return;
+          }
           stdout += data;
         });
         child.on('error', () => finish(fail('PROCESS_FAILED', 'Unable to start search.')));
@@ -165,6 +179,6 @@ export class SearchService {
 
   async dispose(): Promise<void> {
     this.active?.cancel();
-    await Promise.all([this.file.flushPendingOnDispose(), ...this.children]);
+    await Promise.all([this.writes, ...this.children]);
   }
 }

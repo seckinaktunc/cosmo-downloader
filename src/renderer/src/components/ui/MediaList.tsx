@@ -1,5 +1,4 @@
 import { cn } from '@renderer/lib/utils';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import type { MediaSelection } from '@renderer/hooks/useMediaSelection';
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -151,10 +150,7 @@ function HistoryProgress({
       ? (state.progressById[id] ?? state.items.find((item) => item.id === id)?.progress)
       : undefined
   );
-  const direct = useDownloadStore((state) => (id ? null : state.progress));
-  return (
-    <Progress value={(queued ?? direct)?.percentage} shimmer className="h-1" aria-label={status} />
-  );
+  return <Progress value={queued?.percentage} shimmer className="h-1" aria-label={status} />;
 }
 
 export function MediaRow({
@@ -245,7 +241,7 @@ export function MediaRow({
           <div className="pointer-events-none relative shrink-0">
             <Thumbnail src={item.metadata.thumbnail} duration={item.metadata.duration} size="sm" />
             {children && !sorting && (
-              <div className="absolute inset-0 hidden items-center justify-center rounded-md bg-black/70 text-white empty:hidden! group-hover/row:flex group-has-[:focus-visible]/row:flex [&_button]:pointer-events-auto [&_button:hover]:text-white">
+              <div className="absolute inset-0 flex items-center justify-center rounded-md bg-black/70 text-white opacity-0 empty:hidden! group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 [&_button]:pointer-events-auto [&_button:hover]:text-white">
                 {children}
               </div>
             )}
@@ -287,7 +283,21 @@ export function MediaRow({
             className="pointer-events-none absolute end-1 top-1 text-muted-foreground opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100"
             tooltip={remove}
             aria-label={remove}
-            onClick={() => void onRemove()}
+            onClick={async (event) => {
+              const button = event.currentTarget;
+              const row = event.detail === 0 ? button.closest('[role="listitem"]') : null;
+              // The following sibling can be the paging sentinel. If the list
+              // empties, keep the keyboard on the tab that owns this panel.
+              const next =
+                row?.nextElementSibling?.querySelector('button') ??
+                row?.previousElementSibling?.querySelector('button');
+              const tab = row?.closest('[role="tabpanel"]')?.getAttribute('aria-labelledby');
+              await onRemove();
+              if (row && !button.isConnected && document.activeElement === document.body) {
+                if (next?.isConnected) next.focus();
+                else if (tab) document.getElementById(tab)?.focus();
+              }
+            }}
           />
         </div>
       </HoverCardTrigger>

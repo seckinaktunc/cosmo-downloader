@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from 'react';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import type { ActiveTransfer } from '@renderer/lib/downloadProgress';
 import { SAMPLE_INTERVAL, TransferEstimates } from '@renderer/lib/transferEstimates';
@@ -27,10 +26,6 @@ function watch(): () => void {
       title: item.metadata.title,
       progress: queue.progressById[item.id] ?? item.progress
     }));
-    const direct = useDownloadStore.getState();
-    if (!active.length && (direct.stage === 'downloading' || direct.stage === 'processing')) {
-      transfers.push({ id: 'direct', title: '', progress: direct.progress ?? undefined });
-    }
     if (!transfers.length && !current.length) return;
     if (!transfers.length) {
       clearInterval(timer);
@@ -43,14 +38,10 @@ function watch(): () => void {
   const offQueue = useQueueStore.subscribe((state, previous) => {
     if (state.items !== previous.items || state.progressById !== previous.progressById) refresh();
   });
-  const offDirect = useDownloadStore.subscribe((state, previous) => {
-    if (state.stage !== previous.stage || state.progress !== previous.progress) refresh();
-  });
   refresh();
   return () => {
     clearInterval(timer);
     offQueue();
-    offDirect();
     current = [];
   };
 }

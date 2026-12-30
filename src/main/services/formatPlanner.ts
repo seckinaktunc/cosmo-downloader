@@ -1,8 +1,14 @@
 import { extname } from 'node:path';
 import type { DownloadStartRequest, ExportSettings, VideoMetadata } from '../../shared/types';
 import { isAudioOnlyFormat } from '../../shared/formatOptions';
-import { selectVideoStreams } from '../../shared/sourceFormats';
-import { audioCodecMatches, videoCodecMatches, type MediaProbeResult } from './mediaProbe';
+import { resolveSourceSelection, selectVideoStreams } from '../../shared/sourceFormats';
+import { isSmallShareable } from '../../shared/exportPresets';
+import {
+  audioCodecMatches,
+  videoCodecMatches,
+  type MediaProbeResult,
+  type MediaProbeStream
+} from './mediaProbe';
 
 export type DownloadPlan = {
   formatSelector: string;
@@ -13,6 +19,9 @@ export type ProcessingPlan = {
   strategy: 'direct' | 'remux' | 'transcode';
   copyVideo: boolean;
   copyAudio: boolean;
+  scaleHeight?: number;
+  limitFrameRate?: number;
+  preserveVariableRate?: boolean;
 };
 
 // FFprobe reports decoder names, not the friendly aliases shown in settings.
@@ -53,8 +62,14 @@ export function createDownloadPlan(
   settings: ExportSettings
 ): DownloadPlan {
   const output = settings.outputFormat;
+  const capped = isSmallShareable(settings);
+  const source = capped ? { ...settings, ...resolveSourceSelection(metadata, settings) } : settings;
+  const preferred = makeFormatSelector(source, selectVideoStreams(metadata, source));
+  // Generic URLs can lose extractor fields between preview and download.
+  // Only capped exports can safely fall back to an unconstrained stream.
+  const fallback = 'bestvideo+bestaudio/best/bestvideo';
   return {
-    formatSelector: makeFormatSelector(settings, selectVideoStreams(metadata, settings)),
+    formatSelector: capped && preferred !== fallback ? `${preferred}/${fallback}` : preferred,
     // A metadata entry only describes a candidate. yt-dlp can choose different
     // streams, so allow Matroska as a lossless intermediate when merging.
     ytdlpMergeFormat: isAudioOnlyFormat(output)
@@ -63,6 +78,28 @@ export function createDownloadPlan(
         ? `${output}/mkv`
         : 'mkv'
   };
+}
+
+function frameRate(ratio?: string): number | undefined {
+  const [n, d] = ratio?.split('/').map(Number) ?? [];
+  return n > 0 && d > 0 && Number.isFinite(n / d) ? n / d : undefined;
+}
+
+function displayHeight(video: MediaProbeStream): number | undefined {
+  // FFmpeg autorotates before applying filters.
+  const rotation = video.side_data_list?.find((data) => data.rotation)?.rotation ?? 0;
+  return Math.abs(rotation % 180) === 90 ? video.width : video.height;
+}
+
+export function assertPresetLimits(settings: ExportSettings, probe: MediaProbeResult): void {
+  if (!isSmallShareable(settings)) return;
+  const video = probe.streams.find((s) => s.codec_type === 'video');
+  if (!video) return;
+  const height = displayHeight(video);
+  const fps = frameRate(video.avg_frame_rate) ?? frameRate(video.r_frame_rate);
+  if (!height || height > settings.resolution || !fps || fps > settings.frameRate + 0.01) {
+    throw new Error('Could not verify the preset resolution and frame-rate limits.');
+  }
 }
 
 export function matchesContainer(
@@ -74,10 +111,15 @@ export function matchesContainer(
   // FFprobe groups related formats under one demuxer. Check both the final
   // extension and the major brand for QuickTime versus MP4.
   if (extname(filePath).toLowerCase() !== '.' + output) return false;
-  if (output === 'mkv') return names.includes('matroska');
+  if (output === 'mkv' || output === 'webm') {
+    const expected = output === 'mkv' ? 'matroska' : 'webm';
+    if (names.includes('matroska') && names.includes('webm'))
+      return probe.matroskaDocType === expected;
+    return names.includes(expected);
+  }
   const brand = probe.format?.tags?.major_brand?.trim();
   if (output === 'mov' && brand && brand !== 'qt') return false;
-  if (output === 'mp4' && brand === 'qt') return false;
+  if (output === 'mp4' && brand && /^(qt$|3g[p2]|mjp2)/i.test(brand)) return false;
   return names.includes(output);
 }
 
@@ -123,6 +165,24 @@ export function planProcessing(
   const audioOnly = isAudioOnlyFormat(output);
   const video = probe.streams.find((s) => s.codec_type === 'video');
   const audio = probe.streams.find((s) => s.codec_type === 'audio');
+  const capped = video && isSmallShareable(settings);
+  const scaleHeight =
+    capped && (displayHeight(video) ?? Infinity) > settings.resolution
+      ? settings.resolution
+      : undefined;
+  const average = capped ? frameRate(video.avg_frame_rate) : undefined;
+  const nominal = capped ? frameRate(video.r_frame_rate) : undefined;
+  // A short 60 fps burst can be hidden by a low average. Avoid filling sparse
+  // sections with duplicates just to establish a 30 fps presentation clock.
+  const preserveVariableRate =
+    capped &&
+    average != null &&
+    average <= settings.frameRate &&
+    (nominal ?? 0) > settings.frameRate;
+  const limitFrameRate =
+    capped && (preserveVariableRate || (average ?? nominal ?? Infinity) > settings.frameRate)
+      ? settings.frameRate
+      : undefined;
   const videoCompatible =
     output === 'mkv' || passthrough[output].video.includes(video?.codec_name ?? '');
   const audioCompatible =
@@ -134,6 +194,8 @@ export function planProcessing(
     !!video &&
     !trimmed &&
     videoCompatible &&
+    !scaleHeight &&
+    !limitFrameRate &&
     settings.videoBitrate === 'auto' &&
     videoCodecMatches(video, settings.videoCodec) &&
     selectVideoStreams(request.metadata, settings).rateMode !== 'convert';
@@ -148,6 +210,9 @@ export function planProcessing(
   return {
     strategy: transcode ? 'transcode' : remux ? 'remux' : 'direct',
     copyVideo,
-    copyAudio
+    copyAudio,
+    scaleHeight,
+    limitFrameRate,
+    preserveVariableRate: preserveVariableRate || undefined
   };
 }

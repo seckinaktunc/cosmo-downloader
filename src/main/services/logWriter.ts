@@ -65,7 +65,13 @@ export function createLogWriter(
       if (error || failed) return;
       size += Buffer.byteLength(output);
       committedSizes.set(path, size);
-      notify({ logPath, lines, timestamp: new Date().toISOString(), endOffset: size });
+      try {
+        notify({ logPath, lines, timestamp: new Date().toISOString(), endOffset: size });
+      } catch {
+        // The renderer may have closed since the write was queued. This
+        // callback runs outside the media job's try/catch.
+        console.warn('Unable to deliver the live diagnostic update.');
+      }
     });
   }
 

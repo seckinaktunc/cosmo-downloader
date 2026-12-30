@@ -41,9 +41,40 @@ describe('active download summary', () => {
   });
 
   it.each([false, true])(
+    'shows a spinner only when the transfer fraction is unknown (compact=%s)',
+    (compact) => {
+      const active = transfer('queued', { downloadedBytes: 1024, speed: '2 MB/s' });
+      vi.mocked(useActiveTransfers).mockReturnValue([active]);
+      for (const html of [
+        renderToStaticMarkup(<DownloadButton compact={compact} />),
+        renderToStaticMarkup(<TransferCard transfer={active} compact={compact} />)
+      ]) {
+        expect(html).toContain('animate-spin');
+        expect(html).toContain('motion-reduce:animate-none');
+        expect(html).toContain('Downloading');
+        expect(html).toContain('2.0 MB/s');
+        expect(html).not.toContain('>0%<');
+      }
+      const bar = renderToStaticMarkup(<DownloadProgressBar />);
+      expect(bar).toContain('data-state="indeterminate"');
+      expect(bar).not.toContain('aria-valuenow');
+      vi.mocked(useActiveTransfers).mockReturnValue([
+        transfer('queued', {
+          percentage: 0,
+          downloadedBytes: 1,
+          totalBytes: 100_000
+        })
+      ]);
+      const known = renderToStaticMarkup(<DownloadButton compact={compact} />);
+      expect(known).not.toContain('animate-spin');
+      expect(known).toContain('>0%<');
+    }
+  );
+
+  it.each([false, true])(
     'labels the initial wait without changing the controls (compact=%s)',
     (compact) => {
-      const waiting = transfer('direct', { percentage: 0, downloadedBytes: 0 });
+      const waiting = transfer('queued', { percentage: 0, downloadedBytes: 0 });
       waiting.title = '';
       vi.mocked(useActiveTransfers).mockReturnValue([waiting]);
       const button = renderToStaticMarkup(<DownloadButton compact={compact} />);
@@ -224,9 +255,9 @@ describe('active download summary', () => {
     }
   );
 
-  it('shows the live progress section alone if standalone metadata is unavailable', () => {
+  it('shows the live progress section alone if media metadata is unavailable', () => {
     const html = renderToStaticMarkup(
-      <TransferCard transfer={transfer('direct', { percentage: 19 })} compact />
+      <TransferCard transfer={transfer('queued', { percentage: 19 })} compact />
     );
     expect(html).toContain('aria-valuenow="19"');
     expect(html).toContain('--:-- left');

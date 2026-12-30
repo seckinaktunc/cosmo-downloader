@@ -2,7 +2,7 @@ import type { ExportSettings, IpcResult } from '../../../shared/types';
 
 type PendingEdit = {
   settings?: ExportSettings;
-  previous?: ExportSettings;
+  accepted: Promise<ExportSettings | undefined>;
   done: Promise<void>;
 };
 
@@ -25,31 +25,36 @@ export function createExportSettingsSaveBuffer<T>(
   let failures = 0;
 
   function save(id: string, settings: ExportSettings, previous?: ExportSettings): Promise<void> {
-    // Keep a fallback if the IPC connection also fails during the reload.
-    const fallback = pending.get(id)?.previous ?? previous;
-    const done = persist(id, settings)
-      .catch(() => ({ ok: false as const, error: { message: 'Unable to save export settings.' } }))
-      .then(async (result) => {
-        const entry = pending.get(id);
-        if (entry?.done !== done) return;
-        if (!result.ok) {
-          // Let the reload restore the saved value, but keep starts waiting until
-          // rollback finishes. A newer edit can supersede the reload too.
-          entry.settings = undefined;
-          const isCurrent = (): boolean => pending.get(id) === entry;
-          try {
-            await onFailure(id, result.error.message, isCurrent, entry.previous);
-          } finally {
-            if (isCurrent()) {
-              failures++;
-              pending.delete(id);
-            }
+    const prior = pending.get(id)?.accepted ?? previous;
+    const response = persist(id, settings).catch(() => ({
+      ok: false as const,
+      error: { message: 'Unable to save export settings.' }
+    }));
+    // Submissions stay immediate, but a failed reload must roll back to the
+    // last accepted edit, even when multiple replies arrived out of order.
+    const accepted = response.then((result) => (result.ok ? settings : prior));
+    const done = response.then(async (result) => {
+      const entry = pending.get(id);
+      if (entry?.done !== done) return;
+      if (!result.ok) {
+        // Let the reload restore the saved value, but keep starts waiting until
+        // rollback finishes. A newer edit can supersede the reload too.
+        entry.settings = undefined;
+        const isCurrent = (): boolean => pending.get(id) === entry;
+        try {
+          const fallback = await accepted;
+          if (isCurrent()) await onFailure(id, result.error.message, isCurrent, fallback);
+        } finally {
+          if (isCurrent()) {
+            failures++;
+            pending.delete(id);
           }
-          return;
         }
-        pending.delete(id);
-      });
-    pending.set(id, { settings, done, previous: fallback });
+        return;
+      }
+      pending.delete(id);
+    });
+    pending.set(id, { settings, done, accepted });
     return done;
   }
 

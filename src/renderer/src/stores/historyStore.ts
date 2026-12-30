@@ -6,7 +6,6 @@ import type {
   HistoryListResult
 } from '../../../shared/types';
 import { createExportSettingsSaveBuffer } from '../lib/exportSettingsSaveBuffer';
-import { useDownloadStore } from './downloadStore';
 import { useUiStore } from './uiStore';
 
 const HISTORY_PAGE_SIZE = 10;
@@ -40,7 +39,6 @@ type HistoryState = {
   removeMany: (entryIds: string[]) => Promise<void>;
   clear: () => Promise<void>;
   requeue: (entryId: string) => Promise<boolean>;
-  startDownload: (entryId: string) => Promise<boolean>;
   updateExportSettings: (entryId: string, exportSettings: ExportSettings) => Promise<void>;
   flushExportSettingsSaves: () => Promise<boolean>;
   openOutput: (entryId: string) => Promise<void>;
@@ -273,11 +271,6 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
       error: !result.ok && result.error.code !== 'CANCELLED' ? result.error.message : undefined
     });
     return result.ok;
-  },
-
-  startDownload: async (entryId) => {
-    if (!(await edits.flush())) return false;
-    return useDownloadStore.getState().startHistory(entryId);
   },
 
   updateExportSettings: async (entryId, exportSettings) => {

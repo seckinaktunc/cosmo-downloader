@@ -36,3 +36,23 @@ it('still flushes if cancellation throws', async () => {
     warning.mockRestore();
   }
 });
+
+it('drains every store and sanitizes diagnostics when one flush fails', async () => {
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const persisted = vi.fn(async () => {});
+  try {
+    await drainAndFlush(
+      [],
+      [
+        async () => {
+          throw new Error('ENOSPC C:/Users/PRIVATE_NAME/store');
+        },
+        persisted
+      ]
+    );
+    expect(persisted).toHaveBeenCalledOnce();
+    expect(warning).toHaveBeenCalledExactlyOnceWith('A shutdown task failed.');
+  } finally {
+    warning.mockRestore();
+  }
+});

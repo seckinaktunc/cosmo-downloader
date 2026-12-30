@@ -125,25 +125,31 @@ async function readBytes(fd: FileHandle, start: number, end: number): Promise<Bu
 const CR = 13;
 const LF = 10;
 
-async function rowStart(fd: FileHandle, end: number, maxBytes: number): Promise<number> {
-  if (end <= maxBytes) return 0;
+async function findRows(
+  fd: FileHandle,
+  end: number,
+  maxBytes: number
+): Promise<{ start: number; bytes?: Buffer }> {
+  if (end <= maxBytes) return { start: 0 };
   let start = end - maxBytes - 1;
   const page = await readBytes(fd, start, end);
   const firstBreak = page.findIndex((byte) => byte === CR || byte === LF);
   if (firstBreak >= 0) {
     const crlf = page[firstBreak] === CR && page[firstBreak + 1] === LF;
     const firstRow = firstBreak + (crlf ? 2 : 1);
-    if (firstRow < page.length) return start + firstRow;
+    // The complete rows are already resident. Do not read them a second
+    // time, especially when copying a log one page at a time.
+    if (firstRow < page.length) return { start: start + firstRow, bytes: page.subarray(firstRow) };
   }
   // Find a complete legacy row without ever allocating a row-sized buffer.
   while (start > 0) {
     const previous = Math.max(0, start - 64 * 1024);
     const chunk = await readBytes(fd, previous, start);
     const lastBreak = Math.max(chunk.lastIndexOf(CR), chunk.lastIndexOf(LF));
-    if (lastBreak >= 0) return previous + lastBreak + 1;
+    if (lastBreak >= 0) return { start: previous + lastBreak + 1 };
     start = previous;
   }
-  return 0;
+  return { start: 0 };
 }
 
 // Redact a whole row before taking a bounded tail, even for callers that
@@ -153,13 +159,16 @@ async function readPage(
   end: number,
   limit: number
 ): Promise<{ start: number; content: string }> {
-  const start = await rowStart(fd, end, limit);
+  const { start, bytes } = await findRows(fd, end, limit);
   if (end - start > MAX_LOG_ROW_BYTES) {
     const tail = (await readBytes(fd, end - 2, end)).toString('utf8');
     const separator = tail.match(/(?:\r\n|\r|\n)$/)?.[0] ?? '';
     return { start, content: '[oversize log row omitted]' + separator };
   }
-  return { start, content: redactLog((await readBytes(fd, start, end)).toString('utf8')) };
+  return {
+    start,
+    content: redactLog((bytes ?? (await readBytes(fd, start, end))).toString('utf8'))
+  };
 }
 
 export async function readDownloadLogTail(
@@ -196,7 +205,14 @@ export async function readDownloadLogTail(
         if (!paged && end - startOffset > maxBytes) {
           startOffset = end - maxBytes;
           const bytes = Buffer.from(content);
-          if (bytes.length > maxBytes) content = bytes.subarray(-maxBytes).toString('utf8');
+          if (bytes.length > maxBytes) {
+            let offset = bytes.length - maxBytes;
+            // Legacy callers may request a byte-limited tail in the middle of a
+            // multibyte code point. Skip continuation bytes rather than emitting U+FFFD.
+            while ((bytes[offset] & 0xc0) === 0x80) offset++;
+            startOffset += offset - (bytes.length - maxBytes);
+            content = bytes.subarray(offset).toString('utf8');
+          }
         }
       } finally {
         await fd.close();

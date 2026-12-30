@@ -14,7 +14,6 @@ import { getHistoryQueueAction } from '@shared/historyEntryCapabilities';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { useHistoryStore } from '@renderer/stores/historyStore';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useMediaOverview } from '@renderer/lib/mediaTabs';
 import { usePlaylistQueue } from '@renderer/lib/playlistQueue';
 import { startSelectedDownload } from '@renderer/lib/startDownload';
@@ -40,8 +39,7 @@ function ActiveDownloadButton({
   const position = run && run.total > 1 ? `${run.position}/${run.total}` : undefined;
   const details = transferDetails(stage, speed, eta, t);
   const cancel = (): void => {
-    if (transfers[0].id === 'direct') void useDownloadStore.getState().cancel();
-    else void useQueueStore.getState().cancelActive(transfers.map((item) => item.id));
+    void useQueueStore.getState().cancelActive(transfers.map((item) => item.id));
   };
 
   return (
@@ -59,7 +57,15 @@ function ActiveDownloadButton({
             <span className="flex max-w-full items-center gap-1.5 text-sm leading-tight">
               {position && <span>{position}</span>}
               <span className="truncate">{stageLabel}</span>
-              <span className="font-bold">{percentageLabel}</span>
+              {stage !== 'preparing' && !percentageLabel ? (
+                <Icon
+                  name="spinner"
+                  aria-hidden="true"
+                  className="size-3.5 motion-reduce:animate-none"
+                />
+              ) : (
+                <span className="font-bold">{percentageLabel}</span>
+              )}
             </span>
             <span className="min-h-4 max-w-full truncate text-xs text-background/75">
               {details}

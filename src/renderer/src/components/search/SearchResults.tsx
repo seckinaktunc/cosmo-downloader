@@ -52,6 +52,10 @@ export function SearchResults({ id, active, highlight, select }: ResultsProps): 
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = 0;
   }, [query]);
+  // Submitting a recent query or loading the final page can remove the active option.
+  useLayoutEffect(() => {
+    if (active && !list.current?.contains(document.getElementById(active))) highlight(undefined);
+  });
 
   const titleClass = 'flex h-8 items-center gap-2 px-2 text-xs font-medium text-muted-foreground';
   const rowClass =

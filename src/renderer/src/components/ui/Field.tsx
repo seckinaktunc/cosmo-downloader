@@ -3,6 +3,7 @@
 import { cloneElement, isValidElement, useMemo } from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
+import { useTranslation } from 'react-i18next';
 
 import { Separator } from '@renderer/components/ui/Separator';
 import { Label } from '@renderer/components/ui/Label';
@@ -100,13 +101,14 @@ function FieldLabel({
   tooltip,
   ...props
 }: React.ComponentProps<typeof Label> & { tooltip?: React.ReactNode }): React.JSX.Element {
+  const { t } = useTranslation();
   const tooltipIcon =
     tooltip != null && tooltip !== false && tooltip !== '' ? (
       <Tooltip>
         <TooltipTrigger asChild>
           <span
             role="img"
-            aria-label="More information"
+            aria-label={t('actions.moreInformation')}
             tabIndex={0}
             className="inline-flex shrink-0 cursor-help rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             // Inspecting help must not activate the label's input or checkbox.

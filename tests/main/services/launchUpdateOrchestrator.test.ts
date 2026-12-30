@@ -18,10 +18,10 @@ function fail(message: string): { ok: false; error: { message: string } } {
 }
 
 type StubbedSplash = {
-  close: ReturnType<typeof vi.fn>;
-  isDestroyed: ReturnType<typeof vi.fn>;
-  sendShowContinueLink: ReturnType<typeof vi.fn>;
-  sendAutoCloseSoon: ReturnType<typeof vi.fn>;
+  close: ReturnType<typeof vi.fn<() => void>>;
+  isDestroyed: ReturnType<typeof vi.fn<() => boolean>>;
+  sendShowContinueLink: ReturnType<typeof vi.fn<() => void>>;
+  sendAutoCloseSoon: ReturnType<typeof vi.fn<(delay: number) => void>>;
 };
 
 function createSplashStub(): StubbedSplash {
@@ -35,6 +35,9 @@ function createSplashStub(): StubbedSplash {
 
 function createService(): {
   listeners: Set<Listener>;
+  quit: () => void;
+  onBeforeQuit: (listener: () => void) => () => void;
+  quitListeners: Set<() => void>;
   emit: (state: UpdateState) => void;
   service: Parameters<typeof runLaunchUpdateCheck>[0]['updateService'];
   download: ReturnType<typeof vi.fn>;
@@ -43,6 +46,7 @@ function createService(): {
   checkOnLaunch: ReturnType<typeof vi.fn>;
 } {
   const listeners = new Set<Listener>();
+  const quitListeners = new Set<() => void>();
   const checkOnLaunch = vi.fn(async () => ok({ status: 'checking' as const }));
   const download = vi.fn(async () => ok({ status: 'downloading' as const }));
   const retryDownload = vi.fn(async () => ok({ status: 'downloading' as const }));
@@ -50,6 +54,12 @@ function createService(): {
 
   return {
     listeners,
+    quitListeners,
+    quit: () => quitListeners.forEach((listener) => listener()),
+    onBeforeQuit: (listener) => {
+      quitListeners.add(listener);
+      return () => quitListeners.delete(listener);
+    },
     emit: (state) => {
       for (const l of listeners) {
         l(state);
@@ -77,6 +87,122 @@ beforeEach(() => {
 });
 
 describe('runLaunchUpdateCheck', () => {
+  it.each(['synchronous', 'delayed', 'throw', 'decline', 'no-op'])(
+    'recovers once if an installer fails to exit (%s)',
+    async (failure) => {
+      vi.useFakeTimers();
+      const env = createService();
+      const splash = createSplashStub();
+      env.install.mockImplementationOnce(() => {
+        if (failure === 'synchronous') env.emit({ status: 'error' });
+        if (failure === 'throw') throw Error('Cannot start installer');
+        if (failure === 'decline') return fail('Not ready');
+        return ok({ status: 'downloaded' });
+      });
+      const controller = runLaunchUpdateCheck({
+        updateService: env.service,
+        onBeforeQuit: env.onBeforeQuit,
+        createSplash: () => splash,
+        installTimeoutMs: 100
+      });
+      env.emit({ status: 'available' });
+      env.emit({ status: 'downloaded' });
+      env.emit({ status: 'downloaded' });
+      await vi.advanceTimersByTimeAsync(10);
+      if (failure === 'delayed') env.emit({ status: 'error' });
+      if (failure === 'no-op') {
+        expect(splash.close).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(splash.close).toHaveBeenCalledOnce();
+      await expect(controller.promise).resolves.toBe('failed');
+      env.quit();
+      env.emit({ status: 'downloaded' });
+      controller.continueWithoutUpdate();
+      expect(env.install).toHaveBeenCalledOnce();
+      expect(env.retryDownload).not.toHaveBeenCalled();
+      expect(env.listeners.size + env.quitListeners.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
+
+  it('waits for native quit even if the download promise fails after the install request', async () => {
+    vi.useFakeTimers();
+    const env = createService();
+    const splash = createSplashStub();
+    env.download.mockRejectedValueOnce(Error('late result'));
+    const controller = runLaunchUpdateCheck({
+      updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
+      createSplash: () => splash
+    });
+    env.emit({ status: 'available' });
+    env.emit({ status: 'downloaded' });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(env.quitListeners.size).toBe(1);
+    expect(env.retryDownload).not.toHaveBeenCalled();
+    expect(splash.close).not.toHaveBeenCalled();
+    env.quit();
+    await expect(controller.promise).resolves.toBe('installing');
+    expect(env.listeners.size + env.quitListeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('settles a rejected check immediately and ignores late update events', async () => {
+    vi.useFakeTimers();
+    const env = createService();
+    env.checkOnLaunch.mockRejectedValueOnce(Error('Offline'));
+    const controller = runLaunchUpdateCheck({
+      updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
+      createSplash: createSplashStub
+    });
+    await expect(controller.promise).resolves.toBe('no-update');
+    env.emit({ status: 'available' });
+    expect(env.download).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(env.listeners.size).toBe(0);
+  });
+
+  it('does not auto-close a healthy retry when an error was emitted and thrown', async () => {
+    vi.useFakeTimers();
+    const env = createService();
+    const splash = createSplashStub();
+    env.download.mockImplementationOnce(async () => {
+      env.emit({ status: 'error' });
+      throw Error('offline');
+    });
+    const controller = runLaunchUpdateCheck({
+      updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
+      createSplash: () => splash
+    });
+    env.emit({ status: 'available' });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(splash.sendAutoCloseSoon).not.toHaveBeenCalled();
+    expect(env.retryDownload).toHaveBeenCalledOnce();
+    env.emit({ status: 'downloaded' });
+    env.quit();
+    await expect(controller.promise).resolves.toBe('installing');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not retry a late failure after the user has continued', async () => {
+    vi.useFakeTimers();
+    const env = createService();
+    env.download.mockResolvedValueOnce({ ok: false });
+    const controller = runLaunchUpdateCheck({
+      updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
+      createSplash: createSplashStub
+    });
+    env.emit({ status: 'available' });
+    controller.continueWithoutUpdate();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.retryDownload).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each([
     { ok: true, data: { status: 'idle' } },
     { ok: true, data: { status: 'unavailable' } },
@@ -87,6 +213,7 @@ describe('runLaunchUpdateCheck', () => {
     env.checkOnLaunch.mockResolvedValueOnce(result);
     const controller = runLaunchUpdateCheck({
       updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
       createSplash: createSplashStub
     });
     await expect(controller.promise).resolves.toBe('no-update');
@@ -100,6 +227,7 @@ describe('runLaunchUpdateCheck', () => {
 
     const controller = runLaunchUpdateCheck({
       updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
       createSplash: () => splash
     });
 
@@ -115,6 +243,7 @@ describe('runLaunchUpdateCheck', () => {
 
     const controller = runLaunchUpdateCheck({
       updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
       createSplash: () => splash
     });
 
@@ -130,6 +259,7 @@ describe('runLaunchUpdateCheck', () => {
 
     const controller = runLaunchUpdateCheck({
       updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
       createSplash: () => splash,
       checkTimeoutMs: 100
     });
@@ -147,6 +277,7 @@ describe('runLaunchUpdateCheck', () => {
 
     const controller = runLaunchUpdateCheck({
       updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
       createSplash
     });
 
@@ -157,6 +288,7 @@ describe('runLaunchUpdateCheck', () => {
     expect(env.download).toHaveBeenCalledTimes(1);
 
     env.emit({ status: 'downloaded', updateInfo: { version: '1.0.9' } });
+    env.quit();
     await expect(controller.promise).resolves.toBe('installing');
     expect(env.install).toHaveBeenCalledTimes(1);
     expect(splash.close).not.toHaveBeenCalled();
@@ -170,6 +302,7 @@ describe('runLaunchUpdateCheck', () => {
 
     const controller = runLaunchUpdateCheck({
       updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
       createSplash: () => splash
     });
 
@@ -180,6 +313,7 @@ describe('runLaunchUpdateCheck', () => {
     expect(splash.sendShowContinueLink).toHaveBeenCalled();
 
     env.emit({ status: 'downloaded', updateInfo: { version: '1.0.9' } });
+    env.quit();
     await expect(controller.promise).resolves.toBe('installing');
   });
 
@@ -192,6 +326,7 @@ describe('runLaunchUpdateCheck', () => {
 
     const controller = runLaunchUpdateCheck({
       updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
       createSplash: () => splash,
       errorAutoCloseDelayMs: 50
     });
@@ -214,6 +349,7 @@ describe('runLaunchUpdateCheck', () => {
 
     const controller = runLaunchUpdateCheck({
       updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
       createSplash: () => splash
     });
 
@@ -233,6 +369,7 @@ describe('runLaunchUpdateCheck', () => {
 
     runLaunchUpdateCheck({
       updateService: env.service,
+      onBeforeQuit: env.onBeforeQuit,
       createSplash: () => splash,
       progressStallMs: 100
     });

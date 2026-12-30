@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getHistoryQueueAction } from '@shared/historyEntryCapabilities';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
 import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
+import { useQueueViewport } from '@renderer/hooks/useQueueViewport';
+import { visibleQueueRows } from '@renderer/lib/queueWindow';
 import { historyRows } from '@renderer/lib/mediaTabs';
 import { useMediaSelection } from '@renderer/hooks/useMediaSelection';
 import { usePlaylistQueue } from '@renderer/lib/playlistQueue';
@@ -18,9 +19,6 @@ export function History(): React.JSX.Element {
   const activeIds = new Set(
     queue.filter((item) => item.status === 'active').map((item) => item.id)
   );
-  const downloading = useDownloadStore(
-    (state) => state.stage === 'downloading' || state.stage === 'processing'
-  );
   const selection = useMediaSelection('history', history.entries);
   const { markOpened, loadedCount, totalCount, loadMore, isLoadingMore, error } = history;
   const more = useRef<HTMLDivElement>(null);
@@ -31,6 +29,9 @@ export function History(): React.JSX.Element {
     selection.activeId,
     selection.selectedIds
   );
+
+  const { list, viewport } = useQueueViewport(entries.length);
+  const rows = visibleQueueRows(entries, viewport, () => true, selection.activeId);
 
   useEffect(markOpened, [markOpened]);
 
@@ -45,6 +46,7 @@ export function History(): React.JSX.Element {
 
   return (
     <MediaList
+      listRef={list}
       selection={selection}
       empty={totalCount === 0}
       loading={history.isLoadingInitial}
@@ -52,7 +54,9 @@ export function History(): React.JSX.Element {
       onClear={history.clear}
       onDelete={history.removeMany}
     >
-      {entries.map((entry) => {
+      {rows.map((index, slot) => {
+        const entry = entries[index];
+        const gap = index - (rows[slot - 1] ?? -1) - 1;
         const action = getHistoryQueueAction(entry.status);
         const label = entry.metadata.playlist
           ? t('playlist.addAll')
@@ -60,53 +64,60 @@ export function History(): React.JSX.Element {
             ? t('queue.add')
             : t('history.actions.requeue');
         const running =
-          entry.status === 'started' &&
-          (entry.queueItemId ? activeIds.has(entry.queueItemId) : downloading);
+          entry.status === 'started' && !!entry.queueItemId && activeIds.has(entry.queueItemId);
         return (
-          <div key={entry.id} role="listitem">
-            <MediaRow
-              item={entry}
-              selection={selection}
-              status={t(`history.status.${entry.status}`)}
-              running={running}
-              onRemove={() => history.remove(entry.id)}
+          <Fragment key={entry.id}>
+            {gap > 0 && <div aria-hidden="true" style={{ height: gap * viewport.height }} />}
+            <div
+              role="listitem"
+              data-history-id={entry.id}
+              aria-posinset={index + 1}
+              aria-setsize={totalCount}
             >
-              {entry.outputPath && (
-                <>
+              <MediaRow
+                item={entry}
+                selection={selection}
+                status={t(`history.status.${entry.status}`)}
+                running={running}
+                onRemove={() => history.remove(entry.id)}
+              >
+                {entry.outputPath && (
+                  <>
+                    <Button
+                      icon="play"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t('history.actions.openMedia')}
+                      tooltip={t('history.actions.openMedia')}
+                      onClick={() => void history.openMedia(entry.id)}
+                    />
+                    <Button
+                      icon="folderOpen"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t('history.actions.openFolder')}
+                      tooltip={t('history.actions.openFolder')}
+                      onClick={() => void history.openFolder(entry.id)}
+                    />
+                  </>
+                )}
+                {action && (
                   <Button
-                    icon="play"
+                    icon="add"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={t('history.actions.openMedia')}
-                    tooltip={t('history.actions.openMedia')}
-                    onClick={() => void history.openMedia(entry.id)}
+                    aria-label={label}
+                    tooltip={label}
+                    onClick={() =>
+                      entry.metadata.playlist
+                        ? usePlaylistQueue.getState().request(entry.metadata, entry.exportSettings)
+                        : void history.requeue(entry.id)
+                    }
                   />
-                  <Button
-                    icon="folderOpen"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t('history.actions.openFolder')}
-                    tooltip={t('history.actions.openFolder')}
-                    onClick={() => void history.openFolder(entry.id)}
-                  />
-                </>
-              )}
-              {action && (
-                <Button
-                  icon="add"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={label}
-                  tooltip={label}
-                  onClick={() =>
-                    entry.metadata.playlist
-                      ? usePlaylistQueue.getState().request(entry.metadata, entry.exportSettings)
-                      : void history.requeue(entry.id)
-                  }
-                />
-              )}
-            </MediaRow>
-          </div>
+                )}
+              </MediaRow>
+            </div>
+          </Fragment>
         );
       })}
       {hasMore && (

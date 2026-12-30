@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events';
+import { ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -182,11 +182,22 @@ function service(path: string, recentLimit?: () => number): SearchService {
   );
 }
 
-function nextChild(): ReturnType<typeof spawnProcess> {
-  const child = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(),
-    stderr: new PassThrough()
-  }) as ReturnType<typeof spawnProcess>;
+function nextChild(): ChildProcess & {
+  stdout: PassThrough;
+  stderr: PassThrough;
+  stdin: PassThrough;
+} {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const stdio: ChildProcessWithoutNullStreams['stdio'] = [
+    stdin,
+    stdout,
+    stderr,
+    undefined,
+    undefined
+  ];
+  const child = Object.assign(new ChildProcess(), { stdin, stdout, stderr, stdio });
   vi.mocked(spawnProcess).mockReturnValueOnce(child);
   return child;
 }
@@ -262,6 +273,29 @@ describe('SearchService', () => {
     vi.advanceTimersByTime(20000);
     await expect(job).resolves.toMatchObject({ ok: false, error: { code: 'PROCESS_FAILED' } });
     expect(killProcessTree).toHaveBeenCalledWith(child);
+  });
+  it('bounds a search page in UTF-8 bytes, kills the worker once and joins its close', async () => {
+    const store = service('unused');
+    const child = nextChild();
+    const result = store.search(query);
+    const block = '音'.repeat(256 * 1024);
+    child.stdout.write(block);
+    child.stdout.write(block);
+    expect(killProcessTree).not.toHaveBeenCalled();
+    child.stdout.write(block);
+    child.stdout.write('late');
+    await expect(result).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'PROCESS_FAILED', message: expect.stringContaining('size limit') }
+    });
+    expect(killProcessTree).toHaveBeenCalledExactlyOnceWith(child);
+    const joined = vi.fn();
+    const closing = store.dispose().then(joined);
+    await Promise.resolve();
+    expect(joined).not.toHaveBeenCalled();
+    child.emit('close', 1);
+    await closing;
+    expect(joined).toHaveBeenCalledOnce();
   });
   it('refuses invalid providers or negative offsets before spawning a worker', async () => {
     const store = service('unused');

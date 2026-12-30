@@ -10,7 +10,8 @@ import type {
   IpcResult,
   VideoMetadata
 } from '@shared/types';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
+import { startSelectedDownload } from '@renderer/lib/startDownload';
+import { useQueueStore } from '@renderer/stores/queueStore';
 import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useUiStore } from '@renderer/stores/uiStore';
 
@@ -119,12 +120,6 @@ function installHistoryMock(initialEntries: DownloadHistoryEntry[]): {
         }),
         recordFetch: vi.fn(),
         requeue: vi.fn(async () => ok(null)),
-        startDownload: vi.fn(async () =>
-          ok({
-            stage: 'completed',
-            stageLabel: 'Completed'
-          })
-        ),
         openOutput: vi.fn(async () => ok(null)),
         openMedia: vi.fn(async () => ok(null)),
         openFolder: vi.fn(async () => ok(null)),
@@ -172,15 +167,7 @@ beforeEach(() => {
     previewExportSettings: DEFAULT_EXPORT_SETTINGS,
     lastEditableExportSettings: DEFAULT_EXPORT_SETTINGS
   });
-  useDownloadStore.setState({
-    stage: 'idle',
-    progress: null,
-    error: undefined,
-    isSubscribed: false,
-    trackedPreviewQueueItemId: undefined,
-    trackedPreviewUrl: undefined,
-    completedPreviewUrl: undefined
-  });
+  useQueueStore.setState(useQueueStore.getInitialState(), true);
 });
 
 describe('useHistoryStore requeue', () => {
@@ -216,6 +203,44 @@ describe('useHistoryStore requeue', () => {
 });
 
 describe('useHistoryStore paging', () => {
+  it.each([100, 500, 1000, 5000])(
+    'pages %i records across a completion without losing the selection',
+    async (count) => {
+      const mock = installHistoryMock(createEntries(count));
+      const state = useHistoryStore.getState();
+      state.subscribe();
+      state.markOpened();
+      await state.load();
+      const target = { type: 'history', entryId: 'item-5' } as const;
+      useUiStore.setState({ activeExportTarget: target });
+      for (let page = 1; page < count / 10; page++) {
+        if (page === count / 20) {
+          mock.prependEntries(historyEntry('completed-now', 0));
+          mock.emitChanged();
+          await flushAsyncWork();
+        }
+        await state.loadMore();
+      }
+      const { entries, loadedCount } = useHistoryStore.getState();
+      expect(loadedCount).toBe(count + 1);
+      expect(entries[0].id).toBe('completed-now');
+      expect(entries.at(-1)?.id).toBe('item-' + count);
+      expect(new Set(entries.map((e) => e.id)).size).toBe(count + 1);
+      expect(useUiStore.getState().activeExportTarget).toEqual(target);
+      const pages = await Promise.all(mock.getMock.mock.results.map((result) => result.value));
+      // Only the change in ordering should require the already loaded prefix.
+      expect(pages.reduce((n, page) => n + page.data.entries.length, 0)).toBe(
+        count + count / 2 + 1
+      );
+      if (process.env.COSMO_PROFILE)
+        console.log({
+          count,
+          requests: pages.length,
+          bytes: Buffer.byteLength(JSON.stringify(pages))
+        });
+    }
+  );
+
   it('loads only the newest 10 history entries at startup', async () => {
     const historyMock = installHistoryMock(createEntries(25));
 
@@ -312,12 +337,17 @@ describe('useHistoryStore paging', () => {
       outputFormat: 'mp3'
     });
     const requeue = store.requeue(entry.id);
-    const download = store.startDownload(entry.id);
+    const resume = vi.fn(async () => {});
+    useQueueStore.setState({ resume });
+    const download = startSelectedDownload(
+      { ...entry, target: { type: 'history', entryId: entry.id } },
+      settings
+    );
     await edit;
     expect(await requeue).toBe(false);
-    expect(await download).toBe(false);
+    await download;
+    expect(resume).not.toHaveBeenCalled();
     expect(window.cosmo.history.requeue).not.toHaveBeenCalled();
-    expect(window.cosmo.history.startDownload).not.toHaveBeenCalled();
     expect(mock.getMock).toHaveBeenLastCalledWith({
       offset: 0,
       limit: 0,
@@ -420,13 +450,13 @@ describe('useHistoryStore paging', () => {
     expect(useHistoryStore.getState().entries[0]?.exportSettings.outputFormat).toBe('mkv');
   });
 
-  it('flushes in-flight history export settings before starting a direct history download', async () => {
+  it('flushes in-flight history export settings before starting a queued history download', async () => {
     const initialEntry = {
-      ...historyEntry('direct-download-item', 0),
+      ...historyEntry('history-download-item', 0),
       status: 'fetched' as const
     };
     const historyMock = installHistoryMock([initialEntry]);
-    const startHistoryMock = vi.fn(async () => true);
+    const resume = vi.fn(async () => {});
     useHistoryStore.setState({
       entries: [initialEntry],
       totalCount: 1,
@@ -437,9 +467,7 @@ describe('useHistoryStore paging', () => {
       hasOpenedPanel: true,
       error: undefined
     });
-    useDownloadStore.setState({
-      startHistory: startHistoryMock
-    });
+    useQueueStore.setState({ resume });
 
     const nextSettings: ExportSettings = {
       ...DEFAULT_EXPORT_SETTINGS,
@@ -447,15 +475,19 @@ describe('useHistoryStore paging', () => {
     };
 
     void useHistoryStore.getState().updateExportSettings(initialEntry.id, nextSettings);
-    await useHistoryStore.getState().startDownload(initialEntry.id);
+    await startSelectedDownload(
+      { ...initialEntry, target: { type: 'history', entryId: initialEntry.id } },
+      settings
+    );
 
     expect(historyMock.updateExportSettingsMock).toHaveBeenCalledWith({
       entryId: initialEntry.id,
       exportSettings: nextSettings
     });
-    expect(startHistoryMock).toHaveBeenCalledWith(initialEntry.id);
+    expect(window.cosmo.history.requeue).toHaveBeenCalledWith({ entryId: initialEntry.id });
+    expect(resume).toHaveBeenCalledOnce();
     expect(historyMock.updateExportSettingsMock.mock.invocationCallOrder[0]).toBeLessThan(
-      startHistoryMock.mock.invocationCallOrder[0]
+      vi.mocked(window.cosmo.history.requeue).mock.invocationCallOrder[0]
     );
   });
 });

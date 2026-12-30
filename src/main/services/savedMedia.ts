@@ -1,6 +1,7 @@
 import { createDefaultSettings } from '../../shared/defaults';
 import type { AppSettings, VideoMetadata } from '../../shared/types';
 import { mergeSettings } from './settingsService';
+import { normalizePreviewHeaders } from './previewHeaders';
 
 const isText = (v: unknown): v is string => typeof v === 'string';
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
@@ -105,9 +106,11 @@ export function savedMetadata(data: Record<string, unknown>, id: string): VideoM
     Array.isArray(preview.fragments) &&
     preview.fragments.every(
       (item) => web(item?.url) && positive(item.frameCount) && positive(item.durationSeconds)
-    ) &&
-    (!preview.headers || Object.values(preview.headers).every(isText))
+    )
   )
-    result.scrubPreview = preview as NonNullable<VideoMetadata['scrubPreview']>;
+    result.scrubPreview = {
+      ...preview,
+      headers: normalizePreviewHeaders(preview.headers)
+    } as NonNullable<VideoMetadata['scrubPreview']>;
   return result;
 }

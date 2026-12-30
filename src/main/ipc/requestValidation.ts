@@ -5,6 +5,7 @@ import { IPC_CHANNELS as channels } from '../../shared/ipc';
 import { isSearchProvider, isSearchQuery, MAX_QUERY_LENGTH } from '../../shared/search';
 import { validateUrl } from '../../shared/url';
 import { isWebLink } from './rendererAccess';
+import { validPreviewHeaders } from '../services/previewHeaders';
 
 type Check = (input: unknown) => boolean;
 type Fields = Record<string, unknown>;
@@ -160,6 +161,7 @@ const metadata = fields({
   // already filters unsupported rates when offering choices.
   fpsOptions: list((v) => v === 0 || positive(v)),
   playlist: optional(fields({ entries: list(playlistEntry) })),
+  scrubPreview: optional(fields({ headers: optional(validPreviewHeaders) })),
   fetchLogPath: optional(absolutePath)
 });
 function download(value: unknown): boolean {
@@ -170,16 +172,6 @@ function download(value: unknown): boolean {
     outputPath(value.outputPath, value.exportSettings.outputFormat) &&
     settings(value.settings) &&
     metadata(value.metadata)
-  );
-}
-
-function previewHeaders(v: unknown): boolean {
-  return (
-    record(v) &&
-    Object.entries(v).every(
-      ([key, value]) =>
-        /^[\w-]{1,128}$/.test(key) && text(value) && !/[\r\n]/.test(value) && value.length <= 8192
-    )
   );
 }
 
@@ -238,12 +230,10 @@ export const requestRules = {
   [channels.video.cancelMetadata]: fields({ requestId: id }),
   [channels.video.fetchScrubPreviewFragment]: fields({
     url: isWebLink,
-    headers: optional(previewHeaders)
+    headers: optional(validPreviewHeaders)
   }),
   [channels.video.getCacheSummary]: none,
   [channels.video.clearCache]: none,
-  [channels.download.start]: download,
-  [channels.download.cancel]: none,
   [channels.logs.latest]: none,
   [channels.logs.read]: fields({
     logPath: absolutePath,
@@ -285,7 +275,6 @@ export const requestRules = {
     optional(text)(v.error),
   [channels.history.updateExportSettings]: fields({ entryId: id, exportSettings }),
   [channels.history.requeue]: entry,
-  [channels.history.startDownload]: entry,
   [channels.history.getFileSize]: entry,
   [channels.history.openOutput]: entry,
   [channels.history.openMedia]: entry,
