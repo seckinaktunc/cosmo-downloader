@@ -67,23 +67,68 @@ its preview. Queue and History results open the saved item and its export settin
 The **Include** checkboxes control those two groups independently.
 
 Links from any supported site work regardless of the search platform. Compact
-mode accepts links only. Expand the window to return to your search.
+mode keeps the same search bar in a fixed-size window. Drag the empty title
+bar beside it to move the window. Hover over the thumbnail to save, copy, or
+open the image. Beside **Start download**, use the top icon to switch presets
+and the folder below it to choose the output location and file name.
 
-The left sidebar opens on **History** the first time you use V2. Switch between
-**History** and **Queue** using the tabs at the top of the sidebar. V2 remembers
-the last tab you used.
+For a single download, the button shows progress, speed, and estimated time
+remaining. With simultaneous downloads, the button shows combined progress.
+Hover over an individual bar to see that item's details and progress.
+
+The left sidebar has **Queue** on the left and **History** on the right.
+V2 opens History on first launch and remembers the last tab you used.
+Hover over a row for media details. Hover over the image in the card to
+save the thumbnail, copy it, or open it in your browser.
 
 Click the bottom-bar thumbnail to open the media overview in the sidebar.
 It follows the media shown in the bottom bar. Click the thumbnail again, use
 the **×** button, or press Escape to return to the list.
 
+Paste a playlist link to open its items in the overview. Compact mode expands
+to show the list. A link to a video that also includes a playlist ID opens
+the individual video. Select a playlist item for details and use **Back** to
+return to the same place in the list.
+
+Use **+** to queue one item or **Add all to queue** to queue the playlist in
+order. If items are unavailable or repeated, review the counts before adding
+them. You can include or skip duplicates. Unavailable items are skipped if
+you continue. **Start download** queues the playlist from the list view or
+the individual video from its detail view, then starts the queue.
+
+The playlist shares export settings and a destination folder. Each video gets
+its own filename and uses the formats available for that video. Trimming is
+disabled for the playlist. You can reopen the playlist from its single fetch
+entry in History. Downloads have their own history entries.
+
 **Ambient light** uses the bottom-bar thumbnail to tint the background in the
 full window. It's on by default and hidden in compact mode. You can turn it
 off under **Preferences → General**.
 
-In **Queue**, drag a pending download by its grip to change the order. With
-the grip focused, press Space, use the arrow keys, then press Space to drop
+In **Queue**, drag a pending download by its row to change the order. With
+the row focused, press Space, use the arrow keys, then press Space to drop
 or Escape to cancel. Ctrl-click or Command-click rows to move or delete a group.
+
+In **Preferences**, expand **General** for language, browser cookies, and
+download settings. **Advanced** contains clipboard prefetch, history limits,
+and cache controls. Under **Show in history**, choose which downloaded, fetched,
+failed, and cancelled entries appear in the sidebar and local search. You can
+bring hidden entries back by checking their boxes. They still count toward the
+history limit. **Clear history** also removes hidden entries and keeps your
+downloaded files.
+
+**Logs** follows the selected Queue or History item. If the selected item has
+no log yet, the panel stays empty. With no selection, it shows the pending
+preview's log, then falls back to the most recent log.
+Scroll up to pause following and load older lines.
+Use the down arrow to return to the latest line. Expand long lines with their
+chevron or hover over any line to copy it in full. **Copy Logs** copies the
+entire log file, including lines you haven't loaded.
+
+**Export Settings** shows the resolutions and frame rates available in the
+source, including options above 4K and 60 FPS when available. Choosing a
+resolution narrows the frame rates to those offered at that resolution.
+With **Auto** resolution, you can choose a frame rate across all resolutions.
 
 Open the arrow beside **Export Settings** to browse Video, Audio, and Custom
 presets. Under **Custom**, choose **Save as new preset** to name the current
