@@ -78,8 +78,8 @@ describe('binary provenance', () => {
       for (const asset of [tools.ytDlp, tools.deno, ...tools.ffmpeg]) {
         expect(asset.url).not.toContain('/latest/');
         const pins = expectedDigests(asset.url);
-        expect(pins.sha256 ?? pins.executableSha256).toMatch(/^[0-9a-f]{64}$/);
-        const tool = (asset.output ?? asset.binary).replace(/\.exe$/, '');
+        expect(pins.sha256).toMatch(/^[0-9a-f]{64}$/);
+        const tool = ('output' in asset ? asset.output : asset.binary).replace(/\.exe$/, '');
         expect(sourceFor(tool, platform)).toMatchObject({
           source: expect.stringMatching(/^https:/),
           license: expect.any(String),
@@ -102,19 +102,34 @@ describe('binary provenance', () => {
     expect(() => verifyDigest(file, digest)).toThrow('SHA-256 mismatch');
   });
 
+  it('pins both the Apple Silicon transport archives and the original vendor executables', () => {
+    const platform = 'darwin-arm64';
+    for (const { url, binary } of platforms[platform].ffmpeg) {
+      const pin = expectedDigests(url);
+      expect(pin.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(pin.executableSha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(pin.sha256).not.toBe(pin.executableSha256);
+      expect(sourceFor(binary, platform).build).toBe('https://www.osxexperts.net');
+      expect(new URL(url).hostname).toBe('github.com');
+    }
+  });
+
   it('requires the reviewed executable digest for direct and Apple Silicon archives', () => {
     const file = join(temporaryDirectory(), 'fixture');
     writeFileSync(file, 'changed executable');
     const mac = platforms['darwin-arm64'];
     for (const asset of [mac.ytDlp, ...mac.ffmpeg]) {
-      const { url, archiveName } = asset;
+      const { url } = asset;
       const receipt = {
         url,
-        archive: archiveName,
+        archive: 'archiveName' in asset ? asset.archiveName : undefined,
         inputSha256: expectedDigests(url).sha256,
         executableSha256: fileDigest(file)
       };
       expect(isCachedBinary(file, url, { fixture: receipt })).toBe(false);
+      expect(isCachedBinary(file, url, { fixture: { ...receipt, archive: 'obsolete.zip' } })).toBe(
+        false
+      );
     }
   });
 });

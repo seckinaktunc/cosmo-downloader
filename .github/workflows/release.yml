@@ -30,6 +30,8 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match package version $PACKAGE_VERSION"
             exit 1
           fi
+      - name: Check release inputs before platform packaging
+        run: node scripts/verify-source-review.mjs --release
       - name: Generate release notes
         shell: bash
         run: node scripts/extract-release-notes.mjs "$GITHUB_REF_NAME" > release-notes.md
@@ -52,11 +54,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run download:binaries:current
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ github.job }}-binary-provenance
-          path: resources/bin/*/binary-provenance.json
-          if-no-files-found: error
       - run: npm run build
       - run: node scripts/patch-electron-builder-nsis.mjs
       - name: Package Windows and verify configured signatures
@@ -73,7 +70,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ($env:WIN_CSC_LINK) { npm run verify:win-signing }
       - run: npm run verify:smoke -- --packaged
-      - run: node scripts/verify-release-assets.mjs windows
+      - run: node scripts/release-evidence.mjs windows
+      - run: node scripts/verify-source-review.mjs --candidate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release-evidence
+          path: dist/release-evidence.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-release-assets
@@ -104,15 +107,18 @@ jobs:
           sudo apt-get install -y unzip xvfb xauth libfuse2t64 libnss3 libgtk-3-0 libxss1 "$ALSA_PACKAGE" libatk-bridge2.0-0 libgbm1
       - run: npm ci
       - run: npm run download:binaries:current
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ github.job }}-binary-provenance
-          path: resources/bin/*/binary-provenance.json
-          if-no-files-found: error
       - run: npm run test:media
+        env:
+          COSMO_TEST_SECOND_VOLUME: /dev/shm
       - run: npm run build:linux
       - run: npm run verify:linux:package
-      - run: node scripts/verify-release-assets.mjs linux
+      - run: node scripts/release-evidence.mjs linux
+      - run: node scripts/verify-source-review.mjs --candidate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-release-evidence
+          path: dist/release-evidence.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-release-assets
@@ -135,11 +141,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run download:binaries:current
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ github.job }}-binary-provenance
-          path: resources/bin/*/binary-provenance.json
-          if-no-files-found: error
       - run: npm run test:media
       - run: npm run build
       - name: Sign, notarize and verify macOS artifacts
@@ -159,7 +160,13 @@ jobs:
           umask 022
           node scripts/build-mac-release.mjs --arch arm64
       - run: npm run verify:smoke -- --packaged
-      - run: node scripts/verify-release-assets.mjs mac-arm64
+      - run: node scripts/release-evidence.mjs mac-arm64
+      - run: node scripts/verify-source-review.mjs --candidate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-arm64-release-evidence
+          path: dist/release-evidence.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-arm64-release-assets
@@ -184,11 +191,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run download:binaries:current
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ github.job }}-binary-provenance
-          path: resources/bin/*/binary-provenance.json
-          if-no-files-found: error
       - run: npm run test:media
       - run: npm run build
       - name: Sign, notarize and verify macOS artifacts
@@ -208,7 +210,13 @@ jobs:
           umask 022
           node scripts/build-mac-release.mjs --arch x64
       - run: npm run verify:smoke -- --packaged
-      - run: node scripts/verify-release-assets.mjs mac-x64
+      - run: node scripts/release-evidence.mjs mac-x64
+      - run: node scripts/verify-source-review.mjs --candidate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-x64-release-evidence
+          path: dist/release-evidence.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-x64-release-assets
@@ -238,6 +246,11 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /package.json
+            /src/shared/binaryVersions.json
+            /scripts/download-binaries.mjs
+            /scripts/binary-digests.json
+            /scripts/verify-source-review.mjs
+            /docs/source-review.json
             /scripts/stage-release.mjs
             /scripts/verify-release-assets.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

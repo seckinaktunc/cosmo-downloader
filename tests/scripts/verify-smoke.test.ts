@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events';
+import { ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -6,7 +6,7 @@ import { runSmoke, smokeTarget } from '../../scripts/verify-smoke.mjs';
 
 describe('isolated Electron verification', () => {
   it('requires an actual package', () => {
-    expect(() => smokeTarget(true, 'unavailable')).toThrow(/Missing unpacked/);
+    expect(() => smokeTarget(true, 'aix')).toThrow(/Missing unpacked/);
   });
   it.each(['pass', 'no-marker', 'failed'])(
     'cleans disposable settings after %s',
@@ -22,9 +22,9 @@ describe('isolated Electron verification', () => {
         spawnProcess: (
           _command: string,
           args: string[],
-          options: { env: Record<string, string> }
+          options: import('../../scripts/verify-smoke.mjs').SmokeOptions
         ) => {
-          const child = new EventEmitter();
+          const child = new ChildProcess();
           const env = options.env;
           directory = env.COSMO_SMOKE_PROFILE;
           expect(args).toContain('--user-data-dir=' + directory);

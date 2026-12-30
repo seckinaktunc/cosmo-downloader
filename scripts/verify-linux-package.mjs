@@ -7,6 +7,8 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'url';
 
 const SMOKE_TEST_TIMEOUT_MS = 60_000;
+/** @type {import('./verify-smoke.mjs').SmokeSpawn} */
+const spawnSmoke = spawn;
 
 export function getLinuxSmokeTestArgs(artifact) {
   return ['-a', artifact];
@@ -40,6 +42,11 @@ export function getLinuxAppImageArtifact(distDir = 'dist') {
   return getLinuxAppImageArtifactWithFs(distDir);
 }
 
+/**
+ * @param {string} [distDir]
+ * @param {{readDir?: (path: string) => string[], stat?: (path: string) => {mtimeMs: number}}} [files]
+ * @returns {string | undefined}
+ */
 export function getLinuxAppImageArtifactWithFs(
   distDir = 'dist',
   { readDir = readdirSync, stat = statSync } = {}
@@ -58,7 +65,7 @@ export async function verifyLinuxPackage({
   getArtifact = getLinuxAppImageArtifact,
   pathExists = existsSync,
   verifyLauncher = checkLauncher,
-  spawnProcess = spawn
+  spawnProcess = spawnSmoke
 } = {}) {
   if (platform !== 'linux') {
     throw new Error('Linux package verification must run on Linux.');

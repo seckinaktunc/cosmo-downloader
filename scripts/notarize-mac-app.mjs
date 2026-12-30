@@ -125,7 +125,7 @@ function runCommand(
 
             settled = true;
             child.kill?.('SIGKILL');
-            reject(new Error(`${command} ${args.join(' ')} timed out after ${timeoutMs}ms.`));
+            reject(new Error(`${command} timed out after ${timeoutMs}ms.`));
           }, timeoutMs);
 
     child.stdout?.on('data', (chunk) => {
@@ -165,14 +165,45 @@ function runCommand(
 
       const outcome = signal ? `signal ${signal}` : `code ${exitCode}`;
       reject(
-        new Error(
-          `${command} ${args.join(' ')} failed with ${outcome}.${stderr.trim() ? `\n${stderr.trim()}` : ''}`
-        )
+        new Error(`${command} failed with ${outcome}.${stderr.trim() ? `\n${stderr.trim()}` : ''}`)
       );
     });
   });
 }
 
+// Authenticated tools can echo flags in stderr or in JSON diagnostics. Only
+// inspect the credential fields used by getNotaryAuthArgs, never the whole env.
+function redactNotaryOutput(text, env) {
+  const credentials = [
+    env.APPLE_API_KEY,
+    env.APPLE_API_KEY_ID,
+    env.APPLE_API_ISSUER,
+    env.APPLE_ID,
+    env.APPLE_APP_SPECIFIC_PASSWORD,
+    env.APPLE_TEAM_ID
+  ]
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  for (const value of credentials) {
+    text = text
+      .replaceAll(JSON.stringify(value).slice(1, -1), '[redacted]')
+      .replaceAll(value, '[redacted]');
+  }
+  return text;
+}
+
+/**
+ * @param {object} options
+ * @param {string} options.appPath
+ * @param {NodeJS.ProcessEnv} [options.env]
+ * @param {NodeJS.Platform} [options.platform]
+ * @param {number} [options.pollIntervalMs]
+ * @param {number} [options.timeoutMs]
+ * @param {(command: string, args: string[], options: { cwd?: string, env: NodeJS.ProcessEnv, timeoutMs: number }) => Promise<{ stdout: string, stderr: string }>} [options.commandRunner]
+ * @param {(ms: number) => Promise<void>} [options.delay]
+ * @param {(prefix: string) => Promise<string>} [options.createTempDir]
+ * @param {(path: string) => Promise<void>} [options.removeTempDir]
+ */
 export async function notarizeMacApp({
   appPath,
   env = process.env,
@@ -195,18 +226,29 @@ export async function notarizeMacApp({
   const tempDir = await createTempDir('cosmo-notary-');
   const appName = basename(appPath);
   const zipPath = join(tempDir, `${appName.replace(/\.app$/i, '')}.zip`);
-  const startedAt = Date.now();
+  const deadline = performance.now() + timeoutMs;
   let lastStatus = 'unknown';
+  const log = (message) => console.log(redactNotaryOutput(message, env));
+  // Share the entire budget between archiving, submission, polling and stapling.
+  // A clock check between polls cannot interrupt a stalled subprocess.
+  const remaining = () => {
+    const ms = Math.ceil(deadline - performance.now());
+    if (ms <= 0) {
+      throw new Error(
+        `Timed out waiting for Apple notarization for ${appName} after ${timeoutMs}ms. Last known status: ${lastStatus}.`
+      );
+    }
+    return ms;
+  };
+  const run = (command, args, cwd) =>
+    commandRunner(command, args, { cwd, env, timeoutMs: remaining() });
 
   try {
-    console.log(`notarize-mac-app: creating notarization archive for ${appName}`);
-    await commandRunner('ditto', getNotarizationZipArgs(appName, zipPath), {
-      cwd: dirname(appPath),
-      env
-    });
+    log(`notarize-mac-app: creating notarization archive for ${appName}`);
+    await run('ditto', getNotarizationZipArgs(appName, zipPath), dirname(appPath));
 
-    console.log(`notarize-mac-app: submitting ${appName} to Apple`);
-    const submitResult = await commandRunner('xcrun', getNotarySubmitArgs(zipPath, env), { env });
+    log(`notarize-mac-app: submitting ${appName} to Apple`);
+    const submitResult = await run('xcrun', getNotarySubmitArgs(zipPath, env));
     const submitInfo = JSON.parse(submitResult.stdout);
     const submissionId = submitInfo.id;
 
@@ -216,36 +258,33 @@ export async function notarizeMacApp({
       );
     }
 
-    console.log(`notarize-mac-app: submitted ${submissionId} for ${appName}`);
+    log(`notarize-mac-app: submitted ${submissionId} for ${appName}`);
 
-    while (Date.now() - startedAt < timeoutMs) {
-      const infoResult = await commandRunner('xcrun', getNotaryInfoArgs(submissionId, env), {
-        env
-      });
+    while (true) {
+      const infoResult = await run('xcrun', getNotaryInfoArgs(submissionId, env));
       const info = JSON.parse(infoResult.stdout);
       lastStatus = normalizeNotarizationStatus(info.status);
-      console.log(`notarize-mac-app: ${submissionId} status ${info.status}`);
+      log(`notarize-mac-app: ${submissionId} status ${info.status}`);
 
       if (lastStatus === 'accepted') {
-        console.log(`notarize-mac-app: stapling accepted ticket to ${appName}`);
-        await commandRunner('xcrun', getStaplerStapleArgs(appPath), { env });
+        log(`notarize-mac-app: stapling accepted ticket to ${appName}`);
+        await run('xcrun', getStaplerStapleArgs(appPath));
         return;
       }
 
       if (lastStatus === 'invalid' || lastStatus === 'rejected') {
-        const logResult = await commandRunner('xcrun', getNotaryLogArgs(submissionId, env), {
-          env
-        });
+        const logResult = await run('xcrun', getNotaryLogArgs(submissionId, env));
         throw new Error(
           `Apple notarization failed for ${appName} with status ${info.status}.${logResult.stdout.trim() ? `\n${logResult.stdout.trim()}` : ''}`
         );
       }
 
-      await delay(pollIntervalMs);
+      await delay(Math.min(pollIntervalMs, remaining()));
     }
-
+  } catch (error) {
+    // Native spawn errors may retain the full argument array on the object.
     throw new Error(
-      `Timed out waiting for Apple notarization for ${appName} after ${timeoutMs}ms. Last known status: ${lastStatus}.`
+      redactNotaryOutput(error instanceof Error ? error.message : String(error), env)
     );
   } finally {
     await removeTempDir(tempDir);

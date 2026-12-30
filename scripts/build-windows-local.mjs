@@ -10,6 +10,7 @@ function hasSigningConfiguration(env = process.env) {
   return Boolean(env.WIN_CSC_LINK || env.CSC_LINK);
 }
 
+/** @returns {NodeJS.ProcessEnv} */
 export function getLocalWindowsBuildEnv(env = process.env) {
   if (hasSigningConfiguration(env)) {
     return { ...env };

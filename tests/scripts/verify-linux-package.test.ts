@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { EventEmitter } from 'events';
+import { ChildProcess } from 'node:child_process';
 import {
   getLinuxSmokeTestArgs,
   getLinuxAppImageArtifactWithFs,
@@ -33,7 +33,7 @@ describe('verifyLinuxPackage', () => {
   });
 
   const fakeFile = {
-    platform: 'linux',
+    platform: 'linux' as const,
     getArtifact: () => 'dist/cosmo.AppImage',
     pathExists: () => true,
     verifyLauncher: vi.fn(),
@@ -42,8 +42,12 @@ describe('verifyLinuxPackage', () => {
 
   it('tests mounted and extracted launch with independent profiles and readiness proof', async () => {
     const spawnProcess = vi.fn(
-      (_command: string, _args: string[], options: { env: Record<string, string> }) => {
-        const child = new EventEmitter();
+      (
+        _command: string,
+        _args: string[],
+        options: import('../../scripts/verify-smoke.mjs').SmokeOptions
+      ) => {
+        const child = new ChildProcess();
         writeFileSync(
           join(options.env.COSMO_SMOKE_PROFILE, 'verified.json'),
           JSON.stringify({ ok: true })
@@ -91,7 +95,7 @@ describe('verifyLinuxPackage', () => {
     [0, 'readiness proof']
   ] as const)('rejects missing proof or failure, code %i', async (code, expected) => {
     const spawnProcess = vi.fn(() => {
-      const child = new EventEmitter();
+      const child = new ChildProcess();
       queueMicrotask(() => child.emit('close', code, null));
       return child;
     });

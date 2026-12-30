@@ -6,6 +6,9 @@ import { fileURLToPath } from 'url';
 
 const DEFAULT_DIST_DIR = 'dist';
 const DEFAULT_MAC_VERIFY_TIMEOUT_MS = 60_000;
+/** @typedef {{readDir?: (path: string) => string[], stat?: (path: string) => {mtimeMs: number}}} ArtifactFiles */
+/** @type {(command: string, args: string[], options: import('node:child_process').SpawnOptions) => import('node:child_process').ChildProcess} */
+const spawnCommand = spawn;
 
 export function parseVerifyMacArgs(args = process.argv.slice(2)) {
   const options = {
@@ -60,6 +63,11 @@ export function getNewestFileMatching(
   return matches.length > 0 ? getNewestPath(matches, stat) : undefined;
 }
 
+/**
+ * @param {string} [distDir]
+ * @param {NodeJS.Architecture} [arch]
+ * @param {ArtifactFiles} [files]
+ */
 export function getMacAppArtifactWithFs(
   distDir = DEFAULT_DIST_DIR,
   arch = process.arch,
@@ -82,6 +90,11 @@ export function getMacAppArtifactWithFs(
   return undefined;
 }
 
+/**
+ * @param {string} [distDir]
+ * @param {NodeJS.Architecture} [arch]
+ * @param {ArtifactFiles} [fsHelpers]
+ */
 export function getMacDmgArtifactWithFs(
   distDir = DEFAULT_DIST_DIR,
   arch = process.arch,
@@ -96,6 +109,11 @@ export function getMacDmgArtifactWithFs(
   );
 }
 
+/**
+ * @param {string} [distDir]
+ * @param {NodeJS.Architecture} [arch]
+ * @param {ArtifactFiles} [fsHelpers]
+ */
 export function getMacZipArtifactWithFs(
   distDir = DEFAULT_DIST_DIR,
   arch = process.arch,
@@ -110,6 +128,11 @@ export function getMacZipArtifactWithFs(
   );
 }
 
+/**
+ * @param {string} [distDir]
+ * @param {NodeJS.Architecture} [arch]
+ * @param {ArtifactFiles} [fsHelpers]
+ */
 export function getMacZipBlockmapArtifactWithFs(
   distDir = DEFAULT_DIST_DIR,
   arch = process.arch,
@@ -128,6 +151,12 @@ export function getMacUpdateManifestName(arch = process.arch) {
   return arch === 'arm64' ? 'latest-arm64-mac.yml' : 'latest-x64-mac.yml';
 }
 
+/**
+ * @param {string} [distDir]
+ * @param {NodeJS.Architecture} [arch]
+ * @param {Pick<ArtifactFiles,'readDir'>} [files]
+ * @returns {string | undefined}
+ */
 export function getMacUpdateManifestWithFs(
   distDir = DEFAULT_DIST_DIR,
   arch = process.arch,
@@ -152,7 +181,11 @@ export function getStaplerValidateArgs(targetPath) {
   return ['stapler', 'validate', targetPath];
 }
 
-function runCommand(command, args, { env = process.env, spawnProcess = spawn, timeoutMs } = {}) {
+function runCommand(
+  command,
+  args,
+  { env = process.env, spawnProcess = spawnCommand, timeoutMs } = {}
+) {
   return new Promise((resolvePromise, reject) => {
     const child = spawnProcess(command, args, {
       stdio: 'inherit',
@@ -223,7 +256,7 @@ export async function verifyMacPackage({
   getZipBlockmapArtifact = getMacZipBlockmapArtifactWithFs,
   getManifestArtifact = getMacUpdateManifestWithFs,
   pathExists = existsSync,
-  spawnProcess = spawn
+  spawnProcess = spawnCommand
 } = {}) {
   if (platform !== 'darwin') {
     throw new Error('macOS package verification must run on macOS.');

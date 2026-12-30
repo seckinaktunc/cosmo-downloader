@@ -18,7 +18,7 @@ npm ci
 npm run download:binaries:current
 ```
 
-`download:binaries:current` fetches `yt-dlp`, `Deno`, `ffmpeg`, and `ffprobe` for your current platform into `resources/bin/<platform-arch>/`. Run it at least once before `dev` or any build. Use `npm run download:binaries` to fetch binaries for all supported platforms when you need a CI-style workspace.
+`download:binaries:current` fetches `yt-dlp`, `Deno`, `ffmpeg`, and `ffprobe` for your current platform into `resources/bin/<platform-arch>/`. Run it at least once before `dev` or any build. Use `npm run download:binaries` to fetch binaries for all supported platforms when you need a multi-platform workspace. Each package selects its own operating system and architecture, the four tools, their provenance record and any accompanying tool notices.
 
 ### Bundled tool versions
 
@@ -35,7 +35,22 @@ Check the [third-party notices](../THIRD_PARTY_NOTICES.md) and the release evide
 
 Use `npm ci` to reproduce the lockfile. The application depends on Electron 45's asynchronous clipboard API. The lock includes overrides for affected semver, minimatch and tar versions. Test platform packaging as well as the app before refreshing these pins.
 
-After `npm run build`, run `npm run verify:smoke`, `node tests/renderer/queue-smoke.mjs` and `node tests/main/retention-smoke.mjs` to check the production bundle with temporary profiles. Run `npm run test:media` for the synthetic loopback media suite. The media tests require the current platform's prepared binaries.
+Prepare binaries for the current platform and run `npm run build`. These checks use temporary profiles and locally generated media.
+
+| Command | Coverage |
+|---|---|
+| `npm run verify:smoke` | Renderer, sandbox, preload, keyboard and a byte-checked loopback audio download |
+| `node tests/renderer/queue-smoke.mjs` | Queue, retry, keyboard and pointer controls, localization, preview cleanup and renderer measurements |
+| `npm run verify:state` | Retention, queue restoration, shutdown and completion notifications |
+| `node tests/main/startup-smoke.mjs` | Offline, stalled and simulated available updates without a real installation |
+| `node tests/main/native-lifecycle-smoke.mjs` | Synthetic clipboard events, child process cleanup and restart |
+| `npm run test:media` | Loopback media acquisition, processing, failure, cancellation and publication |
+
+For a cross-volume test, set `COSMO_TEST_SECOND_VOLUME` for the media command
+to a writable directory on another local volume. The test creates an isolated
+subdirectory there and checks that the volume differs from the temporary
+directory. Leave the variable unset for the single-volume run. Inspect the
+[release evidence](BINARY_PROVENANCE.md) separately before distribution.
 
 On Linux, the AppImage requires a functioning Chromium sandbox. Ensure the host permits unprivileged user namespaces for the application. Launchers that disable the sandbox are rejected.
 
@@ -134,7 +149,7 @@ Packaged releases keep their original profile. Media uses the configured output
 directory. To use a separate test profile run
 `npm run dev -- -- --user-data-dir=/absolute/path/to/profile`.
 The renderer at `src/renderer/index.html` and the splash are built into `out/`.
-Run `npm run typecheck` to check all processes.
+Run `npm run typecheck` to check the main process, renderer and TypeScript tests. Before preparing a public release, check the [reviewed source records](BINARY_PROVENANCE.md#public-release-checks) with `npm run verify:sources`. Local builds remain available. The hosted v2.0.0 release has a one-time exception for pending source review.
 
 ## Local builds
 
@@ -220,6 +235,6 @@ Older shipped Mac builds that still expect `latest-mac.yml` will need a one-time
 | `npm run licenses:generate` | Refresh notices for bundled npm code and assets              |
 | `npm run format`            | Prettier write                                               |
 | `npm run release:public`    | Prepare, tag, and trigger the public GitHub release workflow |
-| `npm run typecheck`         | Node + web TS projects                                       |
+| `npm run typecheck`         | Main, renderer and test TS projects                                       |
 | `npm run test`              | Vitest (one-shot)                                            |
 | `npm run build:unpack`      | Unpacked build for local inspection (no installer)           |

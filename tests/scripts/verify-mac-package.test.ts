@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { EventEmitter } from 'events';
+import { ChildProcess } from 'node:child_process';
 import {
   getCodesignVerifyArgs,
   getMacAppArtifactWithFs,
@@ -85,8 +85,7 @@ describe('getMacUpdateManifestWithFs', () => {
 
 describe('verifyMacPackage', () => {
   it('runs codesign, spctl, and stapler checks for a native package', async () => {
-    const child = new EventEmitter() as EventEmitter & { kill: ReturnType<typeof vi.fn> };
-    child.kill = vi.fn();
+    const child = new ChildProcess();
 
     const spawnProcess = vi.fn(() => {
       queueMicrotask(() => child.emit('close', 0, null));

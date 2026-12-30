@@ -36,7 +36,13 @@ export function parseMacReleaseArgs(args = process.argv.slice(2)) {
   return options;
 }
 
-export function getMacDirBuildInvocation(arch) {
+function outputArgs(distDir) {
+  // Builder runs from the project root, while the caller may be elsewhere.
+  const output = resolve(distDir);
+  return output === DEFAULT_DIST_DIR ? [] : ['--config.directories.output=' + output];
+}
+
+export function getMacDirBuildInvocation(arch, distDir = DEFAULT_DIST_DIR) {
   return {
     command: process.execPath,
     args: [
@@ -45,13 +51,14 @@ export function getMacDirBuildInvocation(arch) {
       '--dir',
       arch === 'arm64' ? '--arm64' : '--x64',
       '--publish',
-      'never'
+      'never',
+      ...outputArgs(distDir)
     ],
     shell: false
   };
 }
 
-export function getMacPackageInvocation({ arch, appPath }) {
+export function getMacPackageInvocation({ arch, appPath, distDir = DEFAULT_DIST_DIR }) {
   return {
     command: process.execPath,
     args: [
@@ -63,7 +70,8 @@ export function getMacPackageInvocation({ arch, appPath }) {
       '--publish',
       'never',
       '--prepackaged',
-      appPath
+      appPath,
+      ...outputArgs(distDir)
     ],
     shell: false
   };
@@ -119,7 +127,7 @@ export async function runMacReleaseBuild({
     throw new Error(`Unsupported macOS architecture "${arch}". Expected one of: arm64, x64.`);
   }
 
-  const dirBuild = getMacDirBuildInvocation(arch);
+  const dirBuild = getMacDirBuildInvocation(arch, distDir);
   console.log(`build-mac-release: creating signed ${arch} app bundle`);
   await commandRunner(dirBuild.command, dirBuild.args, { env, shell: dirBuild.shell });
 
@@ -137,7 +145,7 @@ export async function runMacReleaseBuild({
   await rm(resolve(distDir, 'latest-mac.yml'), { force: true });
   await rm(resolve(distDir, getMacUpdateManifestName(arch)), { force: true });
 
-  const packageBuild = getMacPackageInvocation({ arch, appPath: appArtifact });
+  const packageBuild = getMacPackageInvocation({ arch, appPath: appArtifact, distDir });
   console.log(`build-mac-release: packaging stapled ${arch} app into dmg/zip artifacts`);
   await commandRunner(packageBuild.command, packageBuild.args, {
     env,

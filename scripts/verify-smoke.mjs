@@ -8,6 +8,13 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getMacAppArtifactWithFs } from './verify-mac-package.mjs';
 
+/**
+ * @typedef {import('node:child_process').SpawnOptions & {env: NodeJS.ProcessEnv & {COSMO_SMOKE_PROFILE: string}}} SmokeOptions
+ * @typedef {(command: string, args: string[], options: SmokeOptions) => import('node:child_process').ChildProcess} SmokeSpawn
+ */
+/** @type {SmokeSpawn} */
+const spawnSmoke = spawn;
+
 export function smokeTarget(packaged, platform = process.platform) {
   if (!packaged) {
     if (!existsSync('out/main/index.js') || !existsSync('out/renderer/index.html'))
@@ -46,13 +53,17 @@ function stopTree(child) {
 
 // A successful process exit alone can mean a second instance handed off to an
 // already-running app. Require fresh proof from this run's empty profile.
+/**
+ * @param {{command: string, args?: string[], entry?: string, env?: NodeJS.ProcessEnv,
+ *   timeoutMs?: number, spawnProcess?: SmokeSpawn}} options
+ */
 export async function runSmoke({
   command,
   args = [],
   entry,
   env = process.env,
   timeoutMs = 60_000,
-  spawnProcess = spawn
+  spawnProcess = spawnSmoke
 }) {
   const profile = await mkdtemp(join(tmpdir(), 'cosmo-smoke-'));
   try {

@@ -17,7 +17,7 @@ files:
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,README.md,LICENSE}'
   - '!docs/**/*'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.tests.json}'
   - '!tests/**/*'
   - '!scripts/**/*'
   - '!vitest.config.ts'
@@ -33,15 +33,22 @@ extraResources:
     to: licenses/THIRD_PARTY_NOTICES.md
   - from: resources/licenses
     to: licenses
-  - from: resources/bin
-    to: bin
     filter:
-      - '**/*'
-      - '!**/.downloads.json*'
-      - '!**/*.download'
-      - '!**/*.zip'
-      - '!**/*.tar.xz'
+      - deno-LICENSE.txt
+      - flag-icons-LICENSE.txt
+      - GPL-3.0.txt
+      - npm-THIRD_PARTY_LICENSES.txt
+      - svg-logos-LICENSE.txt
+      - yt-dlp-LICENSE.txt
+      - yt-dlp-THIRD_PARTY_LICENSES.txt
 win:
+  extraResources:
+    - from: resources/bin/win32-${arch}
+      to: bin/win32-${arch}
+      filter:
+        - '{yt-dlp.exe,deno.exe,ffmpeg.exe,ffprobe.exe,binary-provenance.json}'
+        # Match the provider notice names retained by copyArchiveNotices, in any casing.
+        - &providerNotices 'licenses/**/{[Ll][Ii][Cc][Ee][Nn][CcSs][Ee],[Cc][Oo][Pp][Yy][Ii][Nn][Gg],[Nn][Oo][Tt][Ii][Cc][Ee],[Aa][Uu][Tt][Hh][Oo][Rr][Ss],[Cc][Oo][Pp][Yy][Rr][Ii][Gg][Hh][Tt],[Rr][Ee][Aa][Dd][Mm][Ee]}{,[-._]*}'
   icon: icon.ico
   executableName: Cosmo Downloader
   target:
@@ -60,6 +67,12 @@ nsis:
   installerSidebar: build/installerSidebar.bmp
   uninstallerSidebar: build/installerSidebar.bmp
 mac:
+  extraResources:
+    - from: resources/bin/darwin-${arch}
+      to: bin/darwin-${arch}
+      filter:
+        - '{yt-dlp,deno,ffmpeg,ffprobe,binary-provenance.json}'
+        - *providerNotices
   icon: icon.icns
   artifactName: ${name}-${version}-mac-${arch}.${ext}
   target:
@@ -77,6 +90,12 @@ mac:
 dmg:
   artifactName: ${name}-${version}-mac-${arch}.${ext}
 linux:
+  extraResources:
+    - from: resources/bin/linux-${arch}
+      to: bin/linux-${arch}
+      filter:
+        - '{yt-dlp,deno,ffmpeg,ffprobe,binary-provenance.json}'
+        - *providerNotices
   icon: icon.png
   target:
     - AppImage

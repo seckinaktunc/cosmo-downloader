@@ -28,7 +28,7 @@ function quotePowerShellString(value) {
 export async function readAuthenticodeStatus(filePath) {
   const command = [
     `$signature = Get-AuthenticodeSignature -LiteralPath ${quotePowerShellString(filePath)}`,
-    '[PSCustomObject]@{ Status = [string]$signature.Status; StatusMessage = $signature.StatusMessage } | ConvertTo-Json -Compress'
+    '[PSCustomObject]@{ Status = [string]$signature.Status; StatusMessage = $signature.StatusMessage; Thumbprint = $signature.SignerCertificate.Thumbprint } | ConvertTo-Json -Compress'
   ].join('; ');
   const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-Command', command], {
     windowsHide: true

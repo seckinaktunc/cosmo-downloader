@@ -44,6 +44,8 @@ const linuxFfmpegBase =
   'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43';
 const evermeetBase = 'https://evermeet.cx/ffmpeg';
 const osxExpertsBase = 'https://www.osxexperts.net';
+const osxExpertsMirror =
+  'https://github.com/f8924919/yt-gui/releases/download/bin-ffmpeg-mac-arm64-9.1-b7f34412';
 
 export const platforms = {
   'win32-x64': {
@@ -169,12 +171,12 @@ export const platforms = {
     },
     ffmpeg: [
       {
-        url: `${osxExpertsBase}/ffmpeg91arm.zip`,
+        url: `${osxExpertsMirror}/ffmpeg91arm.zip`,
         archiveName: 'ffmpeg91arm.zip',
         binary: 'ffmpeg'
       },
       {
-        url: `${osxExpertsBase}/ffprobe91arm.zip`,
+        url: `${osxExpertsMirror}/ffprobe91arm.zip`,
         archiveName: 'ffprobe91arm.zip',
         binary: 'ffprobe'
       }
@@ -187,7 +189,10 @@ const digestPattern = /^[a-f0-9]{64}$/;
 
 export function expectedDigests(url) {
   const pins = digests[url];
-  if (!pins || !digestPattern.test(pins.sha256 ?? pins.executableSha256)) {
+  if (
+    !digestPattern.test(pins?.sha256) ||
+    (pins.executableSha256 !== undefined && !digestPattern.test(pins.executableSha256))
+  ) {
     throw new Error(
       'Missing reviewed SHA-256 for ' + url + '. Update scripts/binary-digests.json.'
     );
@@ -224,8 +229,12 @@ export function isCachedBinary(filePath, url, cachedDownloads, force = false) {
   const pins = expectedDigests(url);
   if (receipt.inputSha256 !== pins.sha256 || !digestPattern.test(receipt.executableSha256))
     return false;
-  const expected =
-    pins.executableSha256 ?? (receipt.archive ? receipt.executableSha256 : pins.sha256);
+  // Only a reviewed archive may use an extraction receipt. A direct download
+  // must always match the published input bytes, regardless of cached fields.
+  const archive = /\.(?:zip|tar\.xz)$/.test(url);
+  if (archive !== Boolean(receipt.archive)) return false;
+  const expected = pins.executableSha256 ?? (archive ? receipt.executableSha256 : pins.sha256);
+  if (receipt.executableSha256 !== expected) return false;
   try {
     verifyDigest(filePath, expected);
     return true;
@@ -243,16 +252,17 @@ function readDownloadCache(cachePath) {
   }
 }
 
+export function isArchiveNotice(name) {
+  return /^(licen[cs]e|copying|notice|authors|copyright|readme)([._-]|$)/i.test(name);
+}
+
 export function copyArchiveNotices(directory, destination, relativePath = '') {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const source = join(directory, entry.name);
     const entryRelativePath = join(relativePath, entry.name);
     if (entry.isDirectory()) {
       copyArchiveNotices(source, destination, entryRelativePath);
-    } else if (
-      entry.isFile() &&
-      /^(licen[cs]e|copying|notice|authors|copyright|readme)([._-]|$)/i.test(entry.name)
-    ) {
+    } else if (entry.isFile() && isArchiveNotice(entry.name)) {
       const target = join(destination, entryRelativePath);
       mkdirSync(dirname(target), { recursive: true });
       copyFileSync(source, target);
@@ -491,8 +501,8 @@ function pathForSystemTar(absolutePath) {
   return absolutePath;
 }
 
-// OSXExperts publishes executable hashes only. Extract just the requested ZIP
-// member into an owned temporary directory, then check it before installation.
+// The mirror ZIP is already verified. Extract only the expected member and
+// check it against the original OSXExperts executable digest before installation.
 function extractSingleMember(archivePath, tempDir, binary) {
   if (process.platform !== 'win32') {
     return spawnSync('unzip', ['-q', '-j', archivePath, binary, '-d', tempDir], {
@@ -523,13 +533,13 @@ async function extractArchive(archivePath, asset, destination, noticesDir) {
   try {
     const pins = expectedDigests(url);
     const invocation = getArchiveExtractionInvocation(archivePath, tempDir);
-    const result = pins.sha256
-      ? spawnSync(invocation.command, invocation.args, {
+    const result = pins.executableSha256
+      ? extractSingleMember(archivePath, tempDir, binary)
+      : spawnSync(invocation.command, invocation.args, {
           stdio: 'inherit',
           env: invocation.env,
           windowsHide: true
-        })
-      : extractSingleMember(archivePath, tempDir, binary);
+        });
     if (result.status !== 0)
       throw new Error(
         'Failed to extract ' + basename(archivePath) + '. Check the archive tool and file.'
@@ -616,7 +626,7 @@ async function downloadPlatform(platformKey, force) {
             if (!archives.has(url)) {
               archives.set(url, archivePath);
               await download(url, archivePath, (path) => {
-                if (sha256) verifyDigest(path, sha256);
+                verifyDigest(path, sha256);
                 validateArchive(path);
               });
             }

@@ -227,7 +227,9 @@ describe('runReleasePublic', () => {
   const packageLockPath = '/repo/package-lock.json';
   const changelogPath = '/repo/docs/CHANGELOG.md';
 
-  function getExecOutputStub(overrides: Record<string, string>): ReturnType<typeof vi.fn> {
+  function getExecOutputStub(
+    overrides: Record<string, string>
+  ): (command: string, args: string[]) => Promise<string> {
     return vi.fn(async (_command: string, args: string[]) => {
       const key = args.join(' ');
       if (key in overrides) {
@@ -320,19 +322,10 @@ describe('runReleasePublic', () => {
 
   it('auto-commits the bumped version and pushes the release tag', async () => {
     const runImpl = vi.fn(async () => undefined);
-    const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes('/releases/tags/v1.0.6')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ id: 42 })
-        };
-      }
-
-      return {
-        ok: false,
-        status: 404
-      };
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes('/releases/tags/v1.0.6')) return Response.json({ id: 42 });
+      return new Response(null, { status: 404 });
     });
 
     const result = await runReleasePublic({
@@ -378,7 +371,7 @@ describe('runReleasePublic', () => {
       }),
       runImpl,
       fetchImpl,
-      promptChoice: vi.fn(async () => 'increment'),
+      promptChoice: vi.fn(async () => 'increment' as const),
       logger: {
         log: vi.fn()
       }

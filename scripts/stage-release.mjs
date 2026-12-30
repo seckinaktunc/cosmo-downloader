@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
+import { checkPublication } from './verify-source-review.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -61,6 +62,7 @@ export function stageRelease({ tag, pkg, directory, gh }) {
 }
 
 if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])) {
+  await checkPublication();
   stageRelease({
     tag: process.env.GITHUB_REF_NAME,
     pkg: JSON.parse(readFileSync('package.json', 'utf8')),

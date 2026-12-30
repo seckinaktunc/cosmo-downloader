@@ -27,8 +27,9 @@ The checked-in [license texts](resources/licenses/) include yt-dlp's Unlicense,
 its complete upstream `THIRD_PARTY_LICENSES.txt`, Deno's MIT license, and GPLv3.
 Archive-provided license, copyright, notice, author and README files from
 verified archives are retained under `resources/bin/<platform-arch>/licenses/`.
-The Apple Silicon provider publishes checksums for the individual executables.
-The downloader extracts and verifies those files alone. Review the provider's
+The Apple Silicon downloads use a [versioned mirror of the original ZIPs](https://github.com/f8924919/yt-gui/releases/tag/bin-ffmpeg-mac-arm64-9.1-b7f34412).
+The downloader checks each ZIP before extraction, then verifies the named
+executable against the original OSXExperts checksum. Review the provider's
 source and redistribution conditions separately before shipping.
 Electron-builder copies these into the corresponding installed `resources/bin/`
 directory and copies the project license and shared notices into
@@ -83,7 +84,7 @@ moving source branch alone is not a replacement for that obligation. See the
 notices does not itself create or host a source distribution for a public release.
 
 The downloader records the artifact URLs, pre-signing executable SHA-256
-checksums, available input checksums and source references in
+checksums, input checksums and source references in
 `resources/bin/<platform-arch>/binary-provenance.json`. Keep the relevant
 record with each package. The [binary verification procedure](docs/BINARY_PROVENANCE.md)
 describes the release evidence and outstanding source review.

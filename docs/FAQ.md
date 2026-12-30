@@ -1,5 +1,7 @@
 # Frequently Asked Questions
 
+These answers describe the current source tree. Installed releases can differ.
+
 ## What sites does Cosmo Downloader support?
 
 Anywhere yt-dlp can reach.
@@ -32,7 +34,7 @@ Yes. Set the in and out timecodes in the export panel before starting the downlo
 
 ## Can I queue multiple downloads?
 
-Yes. Queued items are processed sequentially. You can pause, reorder, or remove items while the queue is running. The queue survives app restarts.
+Yes. Cosmo starts one at a time by default. In Preferences you can set up to five simultaneous downloads. You can pause, reorder, or remove items while the queue is running. The queue survives app restarts.
 
 ## Where's my download history?
 
@@ -60,7 +62,7 @@ No. Cosmo is a wrapper around yt-dlp and FFmpeg and doesn't bypass DRM or other 
 
 ## Does it support playlists?
 
-No. Currently. Normally yt-dlp supports playlists, but Cosmo will need a little bit more time to have playlist support. Not a lot, just a little bit more.
+Yes, when the source returns a list of entries. Open the playlist link and add your selected entries to the queue. Availability depends on the site and your access to each item.
 
 ## How do I update Cosmo Downloader?
 

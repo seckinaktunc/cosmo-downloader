@@ -44,10 +44,12 @@
   "https://evermeet.cx/ffmpeg/ffprobe-9.1.zip": {
     "sha256": "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918"
   },
-  "https://www.osxexperts.net/ffmpeg91arm.zip": {
+  "https://github.com/f8924919/yt-gui/releases/download/bin-ffmpeg-mac-arm64-9.1-b7f34412/ffmpeg91arm.zip": {
+    "sha256": "2d645bb619ba294ae7a4f7a01aa251d549610bfdcd82c7ec03fc963afcb59d5a",
     "executableSha256": "f3cc9de031a39020b7285a62667b951949a0377483b7cbf708c7126234fda34f"
   },
-  "https://www.osxexperts.net/ffprobe91arm.zip": {
+  "https://github.com/f8924919/yt-gui/releases/download/bin-ffmpeg-mac-arm64-9.1-b7f34412/ffprobe91arm.zip": {
+    "sha256": "32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e",
     "executableSha256": "a663dbfafcd144f441834bc4af50077ccb969b635775612e5eddb6574f2caed0"
   }
 }

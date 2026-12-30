@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
+import { checkSourceArchives } from './verify-source-review.mjs';
 import { execFile, spawn } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
 import { createInterface } from 'readline/promises';
@@ -381,6 +382,24 @@ export async function resolveReleaseTargetVersion({
   }
 }
 
+/**
+ * @param {object} [options]
+ * @param {string} [options.cwd]
+ * @param {NodeJS.ProcessEnv} [options.env]
+ * @param {NodeJS.Platform} [options.platform]
+ * @param {string} [options.packageJsonPath]
+ * @param {string} [options.packageLockPath]
+ * @param {string} [options.changelogPath]
+ * @param {(path: string, encoding: 'utf8') => string} [options.readFile]
+ * @param {(path: string) => boolean} [options.pathExists]
+ * @param {typeof execOutput} [options.execOutputImpl]
+ * @param {typeof run} [options.runImpl]
+ * @param {typeof fetch} [options.fetchImpl]
+ * @param {typeof promptForReleaseConflict} [options.promptChoice]
+ * @param {typeof defaultInput} [options.input]
+ * @param {typeof defaultOutput} [options.output]
+ * @param {Pick<Console, 'log'>} [options.logger]
+ */
 export async function runReleasePublic({
   cwd = projectRoot,
   env = process.env,
@@ -578,8 +597,10 @@ export async function runReleasePublic({
 }
 
 if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])) {
-  runReleasePublic().catch((error) => {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  });
+  checkSourceArchives()
+    .then(() => runReleasePublic())
+    .catch((error) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(1);
+    });
 }

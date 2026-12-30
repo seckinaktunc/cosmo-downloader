@@ -55,10 +55,10 @@ If it helps you, that's enough for me. If you have ideas, issues, or want to con
 
 ### UX
 
-- Sequential and fully editable download queue
+- Editable queue with one download at a time by default and up to five in Preferences
 - Persistent download history with re-queue option
 - Live per-download log viewer
-- Clipboard-aware URL intake
+- Manual link entry and optional automatic paste and clipboard prefetch
 - Browser cookie import for age-restricted content (check [Supported Browsers](https://github.com/yt-dlp/yt-dlp/issues/11352#issuecomment-2438518560))
 - Auto-update checks via GitHub Releases
 - Editable per-video download location and filename rules
@@ -88,7 +88,9 @@ Packaged Windows, Linux, and macOS releases can check for updates on launch when
 
 ## Usage
 
-1. Copy a video URL to your clipboard and let Cosmo pick it up automatically.
+This guide describes the current source tree. An older installed release may have different settings.
+
+1. Paste a link into the input. Automatic paste and clipboard prefetch are off on new profiles. Enable either in Preferences to process copied HTTP or HTTPS links.
 2. Pick your format, codec, resolution, and bitrate (or you can leave everything on auto).
 3. Trim with in/out timecodes if you don't want to download the entire thing.
 4. Hit **Start Download**. That's it.
@@ -128,8 +130,8 @@ State is managed with Zustand. IPC between main and renderer is fully typed. Tes
 - [x] Windows build
 - [x] Linux build
 - [x] macOS build
-- [ ] Parallel downloading
-- [ ] Playlist support
+- [x] Parallel downloading
+- [x] Playlist support for sources that provide an entry list
 - [ ] Subtitle support
 - [ ] Automated tasks
 

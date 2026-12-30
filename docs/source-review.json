@@ -1,0 +1,178 @@
+{
+  "win32-x64": {
+    "tools": {
+      "yt-dlp.exe": {
+        "version": "2026.12.12",
+        "license": "GPL-3.0-or-later",
+        "source": "https://github.com/yt-dlp/yt-dlp/tree/2026.12.12",
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+        "inputSha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
+        "executableSha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+      },
+      "deno.exe": {
+        "version": "2.9.8",
+        "license": "MIT and bundled notices",
+        "source": "https://github.com/denoland/deno/tree/v2.9.8",
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
+        "inputSha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf",
+        "executableSha256": "924397800533d3eb0ed0c889b20ad70e18b970d93acd8135bc043f425e528266"
+      },
+      "ffmpeg.exe": {
+        "version": "9.1",
+        "license": "GPL-enabled",
+        "source": "https://github.com/FFmpeg/FFmpeg/tree/n9.1",
+        "build": "https://github.com/GyanD/codexffmpeg/releases/tag/9.1",
+        "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+        "inputSha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+        "executableSha256": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
+        "buildFlagsSha256": "7d0690af854aa5c1c5067039fbe4f03bac7682a268547ee4f3207b136cf88088"
+      },
+      "ffprobe.exe": {
+        "version": "9.1",
+        "license": "GPL-enabled",
+        "source": "https://github.com/FFmpeg/FFmpeg/tree/n9.1",
+        "build": "https://github.com/GyanD/codexffmpeg/releases/tag/9.1",
+        "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+        "inputSha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+        "executableSha256": "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08",
+        "buildFlagsSha256": "7d0690af854aa5c1c5067039fbe4f03bac7682a268547ee4f3207b136cf88088"
+      }
+    },
+    "sourceArchive": null,
+    "sourceSha256": null,
+    "reviewReference": null,
+    "redistributionApproved": false
+  },
+  "linux-x64": {
+    "tools": {
+      "yt-dlp": {
+        "version": "2026.12.12",
+        "license": "GPL-3.0-or-later",
+        "source": "https://github.com/yt-dlp/yt-dlp/tree/2026.12.12",
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux",
+        "inputSha256": "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a",
+        "executableSha256": "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a"
+      },
+      "deno": {
+        "version": "2.9.8",
+        "license": "MIT and bundled notices",
+        "source": "https://github.com/denoland/deno/tree/v2.9.8",
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-unknown-linux-gnu.zip",
+        "inputSha256": "e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609",
+        "executableSha256": "368bca08999e02c6911b8f248167b582276b1f547db5712b6e736d7eda1dbda7"
+      },
+      "ffmpeg": {
+        "version": "9.1-69-g8cae55430e",
+        "license": "GPL-enabled",
+        "source": "https://github.com/FFmpeg/FFmpeg/tree/8cae55430ea92043a11c43772bb6b8c47d2a6fde",
+        "build": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/f9657781b2b015692f7de1cbb54cb5a8301eb323",
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-n9.1-69-g8cae55430e-linux64-gpl-9.1.tar.xz",
+        "inputSha256": "a4709c46df2f379c5b68270acc4646996ef55677ba2562d38f3d739913cd18ff",
+        "executableSha256": "b9b380eed0597bb71f824a74070f3733605a0e412ae9b2bb64bff50a0841382f",
+        "buildFlagsSha256": null
+      },
+      "ffprobe": {
+        "version": "9.1-69-g8cae55430e",
+        "license": "GPL-enabled",
+        "source": "https://github.com/FFmpeg/FFmpeg/tree/8cae55430ea92043a11c43772bb6b8c47d2a6fde",
+        "build": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/f9657781b2b015692f7de1cbb54cb5a8301eb323",
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-n9.1-69-g8cae55430e-linux64-gpl-9.1.tar.xz",
+        "inputSha256": "a4709c46df2f379c5b68270acc4646996ef55677ba2562d38f3d739913cd18ff",
+        "executableSha256": "49a9791704963a15ee5e9d32cc9593087408d5b27c6333682cf22ef9085c2581",
+        "buildFlagsSha256": null
+      }
+    },
+    "sourceArchive": null,
+    "sourceSha256": null,
+    "reviewReference": null,
+    "redistributionApproved": false
+  },
+  "darwin-x64": {
+    "tools": {
+      "yt-dlp": {
+        "version": "2026.12.12",
+        "license": "GPL-3.0-or-later",
+        "source": "https://github.com/yt-dlp/yt-dlp/tree/2026.12.12",
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos",
+        "inputSha256": "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619",
+        "executableSha256": "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619"
+      },
+      "deno": {
+        "version": "2.9.8",
+        "license": "MIT and bundled notices",
+        "source": "https://github.com/denoland/deno/tree/v2.9.8",
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-apple-darwin.zip",
+        "inputSha256": "4b2f5edd2639b7470f034238b321d7002d8dfb4726d8558f52c17afac370eb2c",
+        "executableSha256": "5d206ba69742549cc161db06e86f1d93c5622e1dbc8ba9d15a618e538fbc92f4"
+      },
+      "ffmpeg": {
+        "version": "9.1",
+        "license": "GPL-enabled",
+        "source": "https://github.com/FFmpeg/FFmpeg/tree/n9.1",
+        "build": "https://evermeet.cx/ffmpeg/",
+        "url": "https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip",
+        "inputSha256": "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a",
+        "executableSha256": "1e3026f19f8b8d67c5fa0987aa3bac376d45c7b0e0485dc22515fc011546f8c2",
+        "buildFlagsSha256": null
+      },
+      "ffprobe": {
+        "version": "9.1",
+        "license": "GPL-enabled",
+        "source": "https://github.com/FFmpeg/FFmpeg/tree/n9.1",
+        "build": "https://evermeet.cx/ffmpeg/",
+        "url": "https://evermeet.cx/ffmpeg/ffprobe-9.1.zip",
+        "inputSha256": "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918",
+        "executableSha256": "272759075855b9d34a37b60dfef2274f599f12fe97735019aa5c763a2bf89e75",
+        "buildFlagsSha256": null
+      }
+    },
+    "sourceArchive": null,
+    "sourceSha256": null,
+    "reviewReference": null,
+    "redistributionApproved": false
+  },
+  "darwin-arm64": {
+    "tools": {
+      "yt-dlp": {
+        "version": "2026.12.12",
+        "license": "GPL-3.0-or-later",
+        "source": "https://github.com/yt-dlp/yt-dlp/tree/2026.12.12",
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos",
+        "inputSha256": "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619",
+        "executableSha256": "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619"
+      },
+      "deno": {
+        "version": "2.9.8",
+        "license": "MIT and bundled notices",
+        "source": "https://github.com/denoland/deno/tree/v2.9.8",
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-apple-darwin.zip",
+        "inputSha256": "9f0bf660393da2eaff044cdc7444cb08c73f235849b61d224d825a194ce7c98e",
+        "executableSha256": "d1e99265e5e6ee096c5780d88ff7d3e6cfdf33b1953a118b4889cab8ca6980ba"
+      },
+      "ffmpeg": {
+        "version": "9.1",
+        "license": "GPL-enabled",
+        "source": "https://github.com/FFmpeg/FFmpeg/tree/n9.1",
+        "build": "https://www.osxexperts.net",
+        "url": "https://github.com/f8924919/yt-gui/releases/download/bin-ffmpeg-mac-arm64-9.1-b7f34412/ffmpeg91arm.zip",
+        "inputSha256": "2d645bb619ba294ae7a4f7a01aa251d549610bfdcd82c7ec03fc963afcb59d5a",
+        "executableSha256": "f3cc9de031a39020b7285a62667b951949a0377483b7cbf708c7126234fda34f",
+        "buildFlagsSha256": "c1ab5a2b17ee41ca64a45d95f66a00fb912ea2298e9e967877ee898f857c673a"
+      },
+      "ffprobe": {
+        "version": "9.1",
+        "license": "GPL-enabled",
+        "source": "https://github.com/FFmpeg/FFmpeg/tree/n9.1",
+        "build": "https://www.osxexperts.net",
+        "url": "https://github.com/f8924919/yt-gui/releases/download/bin-ffmpeg-mac-arm64-9.1-b7f34412/ffprobe91arm.zip",
+        "inputSha256": "32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e",
+        "executableSha256": "a663dbfafcd144f441834bc4af50077ccb969b635775612e5eddb6574f2caed0",
+        "buildFlagsSha256": "c1ab5a2b17ee41ca64a45d95f66a00fb912ea2298e9e967877ee898f857c673a"
+      }
+    },
+    "sourceArchive": null,
+    "sourceSha256": null,
+    "reviewReference": null,
+    "redistributionApproved": false
+  }
+}

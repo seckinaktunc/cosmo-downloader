@@ -6,6 +6,8 @@ on:
     branches: [main]
   workflow_call:
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
 
 permissions:
   contents: read
@@ -27,8 +29,38 @@ jobs:
       - run: npm test
       - run: npm run download:binaries:current
       - run: npm run test:media
-      # The production build includes both TypeScript projects and license generation.
+      # The production build checks the application and TypeScript tests and license generation.
       - run: npm run build
       - run: npm run verify:smoke
       - run: node tests/renderer/queue-smoke.mjs
       - run: npm run verify:state
+      - run: node tests/main/startup-smoke.mjs
+      - run: node tests/main/native-lifecycle-smoke.mjs
+      - name: Repeat the renderer workload for cleanup comparisons
+        if: github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          foreach ($pass in 1..3) {
+            node tests/renderer/queue-smoke.mjs
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+  cross-volume:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Exercise native POSIX path conventions as well as media and cross-volume behavior.
+      - run: npm test
+      - run: npm run download:binaries:current
+      - run: npm run test:media
+        env:
+          COSMO_TEST_SECOND_VOLUME: /dev/shm

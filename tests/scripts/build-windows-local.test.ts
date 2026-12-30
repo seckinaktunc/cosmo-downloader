@@ -1,3 +1,4 @@
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   getElectronBuilderInvocation,
@@ -81,20 +82,22 @@ describe('getElectronBuilderNsisPatchInvocation', () => {
 
 describe('getElectronBuilderNsisPatchPaths', () => {
   it('patches all tracked NSIS templates that control installer and uninstaller behavior', () => {
-    const paths = getElectronBuilderNsisPatchPaths('C:\\repo');
+    const root = resolve('repo');
+    const templates = join(root, 'node_modules', 'app-builder-lib', 'templates', 'nsis');
+    const paths = getElectronBuilderNsisPatchPaths(root);
 
     expect(paths).toEqual([
       {
-        source: 'C:\\repo\\build\\installer-template.nsi',
-        target: 'C:\\repo\\node_modules\\app-builder-lib\\templates\\nsis\\installer.nsi'
+        source: join(root, 'build', 'installer-template.nsi'),
+        target: join(templates, 'installer.nsi')
       },
       {
-        source: 'C:\\repo\\build\\assistedInstaller-template.nsh',
-        target: 'C:\\repo\\node_modules\\app-builder-lib\\templates\\nsis\\assistedInstaller.nsh'
+        source: join(root, 'build', 'assistedInstaller-template.nsh'),
+        target: join(templates, 'assistedInstaller.nsh')
       },
       {
-        source: 'C:\\repo\\build\\multiUser.nsh',
-        target: 'C:\\repo\\node_modules\\app-builder-lib\\templates\\nsis\\multiUser.nsh'
+        source: join(root, 'build', 'multiUser.nsh'),
+        target: join(templates, 'multiUser.nsh')
       }
     ]);
   });
