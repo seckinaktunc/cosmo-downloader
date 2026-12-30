@@ -6,10 +6,10 @@ import {
   nativeImage,
   Notification,
   powerSaveBlocker,
-  shell,
   Tray
 } from 'electron';
 import { APP_ICON, APP_NAME } from '../appIdentity';
+import { showCompletionNotification } from './completionNotification';
 import { fetchThumbnailImage } from './thumbnailService';
 import type { AppSettings, DownloadProgress, QueueItem, VideoMetadata } from '../../shared/types';
 import { isQueueDuplicateCandidate, playlistKey } from '../../shared/playlist';
@@ -213,10 +213,11 @@ export class DesktopPreferences {
           ? preferences.downloadFailed
           : preferences.downloadCancelled;
     const notification = new Notification({ title, body, icon: image ?? APP_ICON });
-    notification.on('click', () => {
-      if (stage === 'completed' && output) shell.showItemInFolder(output);
-      else this.show();
-    });
+    if (stage === 'completed' && output) {
+      showCompletionNotification(notification, output);
+      return;
+    }
+    notification.on('click', this.show);
     notification.show();
   }
 }

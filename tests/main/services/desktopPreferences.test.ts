@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { EventEmitter } from 'node:events';
 import {
   app,
@@ -173,7 +174,28 @@ describe('desktop notifications', () => {
       expect.anything()
     );
     system.notify.mock.calls[0][1].emit('click');
-    expect(shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith('result.mp4');
+    expect(shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith(resolve('result.mp4'));
+  });
+
+  it('reveals each final file once after the banner times out and its queue row changes', () => {
+    const first = queueItem('first', 'completed');
+    const second = queueItem('second', 'completed');
+    const a = resolve('Some folder', 'Müzik, track (1).mp3');
+    const b = resolve('Some folder', '视频 (2).mp4');
+    first.outputPath = resolve('old.mp3');
+    second.outputPath = b;
+    desktop.report(first, { stage: 'completed', stageLabel: '', outputPath: a });
+    desktop.report(second, { stage: 'completed', stageLabel: '' });
+    first.outputPath = second.outputPath = undefined;
+    const [one, two] = system.notify.mock.calls.map((call) => call[1]);
+    one.emit('close', { reason: 'timedOut' });
+    two.emit('close', { reason: 'timedOut' });
+    expect(shell.showItemInFolder).not.toHaveBeenCalled();
+    two.emit('click');
+    one.emit('click');
+    one.emit('click');
+    expect(vi.mocked(shell.showItemInFolder).mock.calls).toEqual([[b], [a]]);
+    expect(window.focus).not.toHaveBeenCalled();
   });
 
   it('restores the app for a failure and never sends a cancellation for a pause', () => {

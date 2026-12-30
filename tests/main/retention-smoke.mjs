@@ -110,7 +110,7 @@ if (!process.versions.electron) {
     server.close();
   }
 } else {
-  const { app, dialog, clipboard, session } = await import('electron');
+  const { app, dialog, clipboard, session, Notification, shell } = await import('electron');
   const profile = process.env.COSMO_SMOKE_PROFILE;
   assert.ok(profile && /^cosmo-smoke-[a-z0-9]+$/i.test(basename(profile)));
   assert.equal(resolve(app.commandLine.getSwitchValue('user-data-dir')), resolve(profile));
@@ -123,11 +123,24 @@ if (!process.versions.electron) {
   const settings = {
     simultaneousDownloads: 2,
     ...read('settings'),
+    desktopNotifications: success,
+    lastNotifiedAppVersion: app.getVersion(),
     historyLimitItems: 1000,
     logRetentionDays: 0,
     historyRetentionDays: 0,
     historyVisibility: { failed: false }
   };
+  const notified = [];
+  const selected = [];
+  if (success) {
+    // Keep only weak references in the OS stub so it cannot mask a lost click handler.
+    Notification.isSupported = () => true;
+    Notification.prototype.show = function () {
+      notified.push(new WeakRef(this));
+      this.emit('close', { reason: 'timedOut' });
+    };
+    shell.showItemInFolder = (file) => selected.push(file);
+  }
   write('settings', settings);
   const stamp = new Date().toISOString();
   const rows = Array.from({ length: 600 }, (_, n) => ({
@@ -218,6 +231,26 @@ if (!process.versions.electron) {
             while (Date.now() < deadline) {
               const { entries } = await call('history.get({offset:0,limit:10})');
               if (entries.length === 2 && entries.every((e) => e.status === 'completed')) {
+                // Force collection before reproducing a delayed Notification Center click.
+                const { Session } = await import('node:inspector/promises');
+                const inspector = new Session();
+                inspector.connect();
+                try {
+                  await inspector.post('HeapProfiler.collectGarbage');
+                } finally {
+                  inspector.disconnect();
+                }
+                assert.equal(notified.length, 2);
+                assert.deepEqual(selected, []);
+                for (const ref of notified.reverse()) {
+                  const notification = ref.deref();
+                  assert.ok(notification, 'Completion notification was collected before the click');
+                  notification.emit('click');
+                }
+                assert.deepEqual(selected.sort(), entries.map((row) => row.outputPath).sort());
+                console.log(
+                  'Both simulated clicks targeted the finished MP3 files after garbage collection.'
+                );
                 app.quit();
                 return;
               }

@@ -1,4 +1,4 @@
-import { app, Notification, WebContents, webContents as allWebContents, shell } from 'electron';
+import { app, Notification, WebContents, webContents as allWebContents } from 'electron';
 import { ChildProcessWithoutNullStreams } from 'child_process';
 import { existsSync, mkdirSync } from 'fs';
 import { dirname, join, parse } from 'path';
@@ -23,6 +23,7 @@ import {
 import type { NormalizedTrimRange } from '../../shared/trim';
 import { APP_ICON } from '../appIdentity';
 import { BinaryMissingError, BinaryService, type BinaryPaths } from './binaryService';
+import { showCompletionNotification } from './completionNotification';
 import { fetchThumbnailImage } from './thumbnailService';
 import {
   createDownloadPlan,
@@ -557,15 +558,12 @@ export class DownloadService {
     const thumbnailImage = await fetchThumbnailImage(thumbnailUrl);
     if (this.closing) return;
 
-    new Notification({
+    const notification = new Notification({
       title: 'Download complete',
       body: title,
       icon: thumbnailImage ?? APP_ICON,
       silent: false
-    })
-      .on('click', () => {
-        shell.showItemInFolder(outputPath);
-      })
-      .show();
+    });
+    showCompletionNotification(notification, outputPath);
   }
 }

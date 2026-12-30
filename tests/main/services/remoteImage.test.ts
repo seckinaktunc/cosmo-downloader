@@ -87,6 +87,19 @@ describe('bounded remote artwork', () => {
     }
   );
 
+  it('keeps a proportionally scaled notification icon instead of the full thumbnail', async () => {
+    const icon = {};
+    const resize = vi.fn(() => icon);
+    decode.mockReturnValue({
+      isEmpty: () => false,
+      getSize: () => ({ width: 1920, height: 1080 }),
+      resize
+    });
+    fetchImage.mockResolvedValueOnce(new Response(png));
+    expect(await fetchThumbnailImage(url.href)).toBe(icon);
+    expect(resize).toHaveBeenCalledExactlyOnceWith({ width: 256 });
+  });
+
   it('rejects truncated and oversized images before native decoding', async () => {
     const enormous = Buffer.from(png);
     enormous.writeUInt32BE(6000, 16);

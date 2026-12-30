@@ -87,7 +87,12 @@ export async function fetchThumbnailImage(url: string | undefined): Promise<Nati
     }
 
     const image = nativeImage.createFromBuffer(fetched.buffer);
-    return image.isEmpty() ? null : image;
+    if (image.isEmpty()) return null;
+    // A clickable notification can outlive the banner. Keep only an icon-sized
+    // copy of large artwork and let the full resolution image go.
+    const { width, height } = image.getSize();
+    if (Math.max(width, height) <= 256) return image;
+    return image.resize(width >= height ? { width: 256 } : { height: 256 });
   } catch {
     return null;
   }

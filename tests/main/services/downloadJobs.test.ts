@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { PassThrough } from 'stream';
-import type { WebContents } from 'electron';
+import { Notification, shell, type WebContents } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultSettings, DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
 import type { DownloadStartRequest } from '@shared/types';
@@ -12,11 +12,21 @@ import { DownloadService } from '@main/services/downloadService';
 import { captureProcess, killProcessTree, spawnProcess } from '@main/utils/process';
 import { IPC_CHANNELS } from '@shared/ipc';
 
-vi.mock('electron', () => ({
-  app: { getPath: () => directory },
-  Notification: { isSupported: () => false },
-  webContents: { getAllWebContents: () => [] }
-}));
+const shown = vi.hoisted(() => vi.fn());
+vi.mock('electron', async () => {
+  const { EventEmitter } = await import('node:events');
+  return {
+    app: { getPath: () => directory },
+    Notification: class extends EventEmitter {
+      static isSupported = vi.fn(() => false);
+      show(): void {
+        shown(this);
+      }
+    },
+    shell: { showItemInFolder: vi.fn() },
+    webContents: { getAllWebContents: () => [] }
+  };
+});
 
 vi.mock('@main/utils/process', () => ({
   spawnProcess: vi.fn(),
@@ -120,6 +130,25 @@ describe('independent download jobs', () => {
     expect(await one).toMatchObject({ ok: true, data: { stage: 'completed' } });
     expect(sender.send).not.toHaveBeenCalled();
     expect(service.isActive()).toBe(false);
+  });
+
+  it('reveals the published file from a standalone notification after a name collision', async () => {
+    vi.mocked(Notification.isSupported).mockReturnValueOnce(true);
+    const input = request();
+    input.outputPath = join(directory, 'Existing, sample.mp4');
+    writeFileSync(input.outputPath, 'original');
+    const task = service.start(sender, input);
+    jobs[0].finish();
+    const outputPath = join(directory, 'Existing, sample (1).mp4');
+    expect(await task).toMatchObject({ ok: true, data: { outputPath } });
+    expect(readFileSync(outputPath, 'utf8')).toBe('video');
+    expect(shown).toHaveBeenCalledOnce();
+    const notification = shown.mock.calls[0][0];
+    notification.emit('close', { reason: 'timedOut' });
+    expect(shell.showItemInFolder).not.toHaveBeenCalled();
+    notification.emit('click');
+    notification.emit('click');
+    expect(shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith(outputPath);
   });
 
   it('sends a standalone progress event only once to the original renderer', async () => {
