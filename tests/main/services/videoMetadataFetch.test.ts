@@ -60,6 +60,43 @@ afterEach(() => {
 });
 
 describe('VideoMetadataService fetch logging', () => {
+  it('fetches flat playlists in V2 without switching mixed video links to playlist mode', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'cosmo-playlist-'));
+    tempDirs.push(directory);
+    const binary = { getPaths: () => ({ ytdlp: '/bin/yt-dlp', deno: '/bin/deno' }) } as never;
+    const playlist = 'https://youtube.com/playlist?list=list';
+    const mixed = 'https://youtube.com/watch?v=abcdefghijk&list=list';
+    const v2 = new VideoMetadataService(binary, directory, true);
+    const v1 = new VideoMetadataService(binary, directory);
+    expect(await v1.fetch('old', playlist, settings)).toMatchObject({ ok: false });
+    expect(await v2.fetch('channel', 'https://www.youtube.com/@example', settings)).toMatchObject({
+      ok: false
+    });
+    expect(captureProcess).not.toHaveBeenCalled();
+    vi.mocked(captureProcess)
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify({ _type: 'playlist', title: 'All', entries: [{ url: mixed }] })
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify({ title: 'Only one', formats: [] })
+      });
+    const collection = await v2.fetch('whole', playlist, settings);
+    expect(collection).toMatchObject({
+      ok: true,
+      data: { title: 'All', playlist: { entries: [{ url: mixed }] } }
+    });
+    expect(readFileSync(join(directory, 'whole.log'), 'utf8')).toContain('Fetch completed');
+    const single = await v2.fetch('mixed', mixed, settings);
+    expect(single).toMatchObject({ ok: true, data: { title: 'Only one' } });
+    expect(vi.mocked(captureProcess).mock.calls[0][1]).toContain('--flat-playlist');
+    expect(vi.mocked(captureProcess).mock.calls[1][1]).toContain('--no-playlist');
+    expect(captureProcess).toHaveBeenCalledTimes(2);
+  });
+
   it('writes successful fetch logs and emits lifecycle events', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'cosmo-fetch-'));
     tempDirs.push(directory);

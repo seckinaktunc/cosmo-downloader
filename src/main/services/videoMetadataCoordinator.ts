@@ -6,6 +6,7 @@ import { IPC_CHANNELS } from '../../shared/ipc';
 import { classifyVideoUrl, extractFirstValidUrlFromText, validateUrl } from '../../shared/url';
 import type {
   AppSettings,
+  FetchMetadataRequest,
   FetchMetadataResponse,
   IpcError,
   IpcResult,
@@ -131,7 +132,7 @@ export class VideoMetadataCoordinator {
   private readonly operations = new Map<string, SharedFetchOperation>();
   private clipboardPollTimer: NodeJS.Timeout | null = null;
   private clipboardDebounceTimer: NodeJS.Timeout | null = null;
-  private lastClipboardText = '';
+  private lastClipboardText?: string;
   private pendingClipboardUrl: string | null = null;
   private activeHiddenOperationId: string | null = null;
 
@@ -141,7 +142,8 @@ export class VideoMetadataCoordinator {
     private readonly logsDirectory: string = join(app.getPath('userData'), 'logs'),
     private readonly clipboardPollMs: number = 500,
     private readonly prefetchDebounceMs: number = 600,
-    private readonly cacheBudgetCoordinator?: CacheBudgetCoordinator
+    private readonly cacheBudgetCoordinator?: CacheBudgetCoordinator,
+    private readonly onCopiedLink?: (url: string) => void
   ) {}
 
   startClipboardWatcher(): void {
@@ -149,14 +151,23 @@ export class VideoMetadataCoordinator {
       return;
     }
 
-    this.lastClipboardText = clipboard.readText();
+    const readClipboard = (): string | undefined => {
+      const settings = this.getSettings();
+      return settings.clipboardPrefetchEnabled || (this.onCopiedLink && settings.autoPasteLinks)
+        ? clipboard.readText()
+        : undefined;
+    };
+    this.lastClipboardText = readClipboard();
     this.clipboardPollTimer = setInterval(() => {
-      const currentClipboardText = clipboard.readText();
-      if (currentClipboardText === this.lastClipboardText) {
-        return;
-      }
-
+      const currentClipboardText = readClipboard();
+      const previous = this.lastClipboardText;
       this.lastClipboardText = currentClipboardText;
+      if (
+        previous === undefined ||
+        currentClipboardText === undefined ||
+        currentClipboardText === previous
+      )
+        return;
       this.onClipboardTextChanged(currentClipboardText);
     }, this.clipboardPollMs);
   }
@@ -185,12 +196,7 @@ export class VideoMetadataCoordinator {
     }
   }
 
-  async fetch(request: {
-    requestId: string;
-    url: string;
-    settings: AppSettings;
-    forceRefresh?: boolean;
-  }): Promise<FetchMetadataResponse> {
+  async fetch(request: FetchMetadataRequest): Promise<FetchMetadataResponse> {
     const prepared = this.prepareUrl(request.url, request.settings);
     if (!prepared.ok) {
       return {
@@ -203,7 +209,7 @@ export class VideoMetadataCoordinator {
       };
     }
 
-    return this.fetchPrepared(
+    const response = await this.fetchPrepared(
       request.requestId,
       prepared.normalizedUrl,
       request.settings,
@@ -211,6 +217,18 @@ export class VideoMetadataCoordinator {
       prepared.localFailure,
       Boolean(request.forceRefresh)
     );
+    // A queue entry must resolve to a single item, including on a cache hit.
+    // Do not poison the preview cache if that entry is itself a collection.
+    if (request.allowPlaylist === false && response.result.ok && response.result.data.playlist) {
+      return {
+        ...response,
+        result: {
+          ok: false,
+          error: { code: 'UNSUPPORTED_URL', message: 'Nested playlists are not supported.' }
+        }
+      };
+    }
+    return response;
   }
 
   hasClearableCacheEntries(): boolean {
@@ -320,14 +338,16 @@ export class VideoMetadataCoordinator {
     const cacheKey = createCacheKey(normalizedUrl, settings);
     const kind = classifyVideoUrl(normalizedUrl);
 
-    if (kind === 'playlist' || kind === 'channel') {
+    if ((kind === 'playlist' && !this.metadataService.enablePlaylists) || kind === 'channel') {
       return {
         ok: true,
         normalizedUrl,
         cacheKey,
         localFailure: {
           code: 'UNSUPPORTED_URL',
-          message: 'Only single-video links are supported in this version.'
+          message: this.metadataService.enablePlaylists
+            ? 'Channel links are not supported.'
+            : 'Only single-video links are supported in this version.'
         }
       };
     }
@@ -531,6 +551,8 @@ export class VideoMetadataCoordinator {
 
   private onClipboardTextChanged(text: string): void {
     const settings = this.getSettings();
+    const candidateUrl = extractFirstValidUrlFromText(text);
+    if (settings.autoPasteLinks && candidateUrl) this.onCopiedLink?.(candidateUrl);
     if (!settings.clipboardPrefetchEnabled) {
       if (this.clipboardDebounceTimer) {
         clearTimeout(this.clipboardDebounceTimer);
@@ -540,7 +562,6 @@ export class VideoMetadataCoordinator {
       return;
     }
 
-    const candidateUrl = extractFirstValidUrlFromText(text);
     if (!candidateUrl) {
       this.pendingClipboardUrl = null;
       if (this.clipboardDebounceTimer) {
@@ -569,6 +590,8 @@ export class VideoMetadataCoordinator {
   }
 
   private async prefetchFromClipboard(inputUrl: string, settings: AppSettings): Promise<void> {
+    // Enumerating a whole collection should require opening the link in the app.
+    if (classifyVideoUrl(inputUrl) === 'playlist') return;
     const prepared = this.prepareUrl(inputUrl, settings);
     if (!prepared.ok) {
       return;

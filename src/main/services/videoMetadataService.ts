@@ -1,15 +1,17 @@
 import { app, webContents } from 'electron';
-import { createWriteStream, mkdirSync } from 'fs';
+import { mkdirSync } from 'fs';
 import { join } from 'path';
 import { BinaryMissingError, BinaryService } from './binaryService';
+import { createLogWriter } from './logWriter';
 import { IPC_CHANNELS } from '../../shared/ipc';
 import { captureProcess } from '../utils/process';
 import { classifyVideoUrl, validateUrl } from '../../shared/url';
+import { isVideoFormat } from '../../shared/sourceFormats';
 import type {
   AppSettings,
-  DownloadLogAppend,
   IpcResult,
   MetadataFetchLifecycleEvent,
+  PlaylistEntry,
   ScrubPreviewFragment,
   ScrubPreviewHeaders,
   ScrubPreviewStoryboard,
@@ -44,18 +46,23 @@ type RawYtDlpFragment = {
   duration?: unknown;
 };
 
-export type RawYtDlpMetadata = {
+export type RawYtDlpMetadata = RawYtDlpFormat & {
   _type?: unknown;
+  id?: unknown;
+  upload_date?: unknown;
+  availability?: unknown;
   entries?: unknown;
   extractor?: unknown;
   extractor_key?: unknown;
   webpage_url?: unknown;
   title?: unknown;
   thumbnail?: unknown;
+  thumbnails?: unknown;
   description?: unknown;
   uploader?: unknown;
   uploader_url?: unknown;
   channel?: unknown;
+  artist?: unknown;
   channel_url?: unknown;
   creator_url?: unknown;
   artist_url?: unknown;
@@ -110,6 +117,7 @@ function toDisplayPlatform(value: string): string {
   const knownPlatforms: Record<string, string> = {
     youtube: 'YouTube',
     youtubetab: 'YouTube',
+    youtubeplaylist: 'YouTube',
     youtubesearchurl: 'YouTube',
     youtu: 'YouTube',
     tiktok: 'TikTok',
@@ -120,8 +128,10 @@ function toDisplayPlatform(value: string): string {
     twitch: 'Twitch',
     facebook: 'Facebook',
     dailymotion: 'Dailymotion',
+    dailymotionplaylist: 'Dailymotion',
     reddit: 'Reddit',
-    soundcloud: 'SoundCloud'
+    soundcloud: 'SoundCloud',
+    soundcloudset: 'SoundCloud'
   };
 
   const normalized = value.replace(/[^a-z0-9]/gi, '').toLowerCase();
@@ -316,25 +326,117 @@ function parseScrubPreview(
   return candidates[0];
 }
 
+function playlistUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) return undefined;
+  return validateUrl(value).normalized;
+}
+
+function playlistThumbnail(raw: RawYtDlpMetadata): string | undefined {
+  const thumbnail = playlistUrl(raw.thumbnail);
+  if (thumbnail || !Array.isArray(raw.thumbnails)) return thumbnail;
+  let fallback: string | undefined;
+  for (const image of raw.thumbnails) {
+    const url = playlistUrl(image?.url);
+    if (!url) continue;
+    if (image.width >= 320) return url;
+    fallback = url;
+  }
+  return fallback;
+}
+
+function playlistEntries(
+  raw: RawYtDlpMetadata,
+  parentUrl: string,
+  platform?: string
+): PlaylistEntry[] {
+  if (!Array.isArray(raw.entries)) throw new Error('No playlist entries were returned.');
+  return raw.entries.map((value, index) => {
+    // Flat results may include nulls and private entries. Keep their positions and
+    // duplicate tracks so the user can review the original list before queueing.
+    const item: RawYtDlpMetadata = value && typeof value === 'object' ? value : {};
+    const id = asString(item.id);
+    const youtubeId = platform === 'YouTube' && id && /^[\w-]{11}$/.test(id) ? id : undefined;
+    const title = asString(item.title);
+    // Generic HTML5 extraction assigns the parent page to every entry's
+    // webpage_url. Use that entry's direct URL instead of reopening the list.
+    const url =
+      [item.webpage_url, item.url]
+        .map(playlistUrl)
+        .find(
+          (candidate) =>
+            candidate && candidate !== parentUrl && classifyVideoUrl(candidate) === 'single'
+        ) ?? (youtubeId ? `https://www.youtube.com/watch?v=${youtubeId}` : '');
+    const unavailable =
+      !url ||
+      item._type === 'playlist' ||
+      item.availability === 'private' ||
+      item.availability === 'unavailable' ||
+      /^\[?(?:private|deleted|unavailable) video\]?$/i.test(title ?? '');
+    return {
+      id: String(index + 1),
+      title: title ?? (unavailable ? 'Unavailable video' : 'Untitled video'),
+      url,
+      uploader: asString(item.uploader) ?? asString(item.channel) ?? asString(item.artist),
+      duration: asPositiveNumber(item.duration),
+      thumbnail:
+        playlistThumbnail(item) ??
+        (youtubeId && !unavailable
+          ? `https://i.ytimg.com/vi/${youtubeId}/mqdefault.jpg`
+          : undefined),
+      ...(unavailable && { unavailable: true })
+    };
+  });
+}
+
 export function parseMetadata(
   requestId: string,
   url: string,
-  raw: RawYtDlpMetadata
+  raw: RawYtDlpMetadata,
+  allowPlaylist = true
 ): VideoMetadata {
+  const platform = parsePlatform(url, raw);
   if (raw._type === 'playlist' || Array.isArray(raw.entries)) {
-    throw new Error('Playlist and channel downloads are not available in this version.');
+    if (!allowPlaylist) {
+      throw new Error('Playlist and channel downloads are not available in this version.');
+    }
+    const webpageUrl = playlistUrl(raw.webpage_url) ?? url;
+    if (classifyVideoUrl(webpageUrl) === 'channel') {
+      throw new Error('Channel links are not supported.');
+    }
+    const entries = playlistEntries(raw, webpageUrl, platform);
+    return {
+      requestId,
+      url,
+      webpageUrl,
+      platform,
+      title: asString(raw.title) ?? 'Untitled playlist',
+      uploader: asString(raw.uploader) ?? asString(raw.channel),
+      uploaderUrl: playlistUrl(raw.uploader_url) ?? playlistUrl(raw.channel_url),
+      thumbnail: playlistThumbnail(raw) ?? entries.find((entry) => entry.thumbnail)?.thumbnail,
+      description: asString(raw.description),
+      playlist: { entries },
+      containers: [],
+      videoCodecs: [],
+      audioCodecs: [],
+      fpsOptions: [],
+      formats: []
+    };
   }
 
-  const formats = parseFormats(raw.formats);
-  const videoFormats = formats.filter((format) => format.videoCodec !== 'none');
+  // Direct media links can describe their only stream at the top level.
+  const hasStreams = Array.isArray(raw.formats) && raw.formats.length > 0;
+  const formats = parseFormats(!hasStreams && (raw.height || raw.fps) ? [raw] : raw.formats);
+  const videoFormats = formats.filter(isVideoFormat);
   const duration = asNumber(raw.duration);
   const scrubPreview = parseScrubPreview(raw.formats, duration);
 
   return {
     requestId,
     url,
+    mediaId: asString(raw.id),
+    uploadDate: asString(raw.upload_date),
     webpageUrl: asString(raw.webpage_url),
-    platform: parsePlatform(url, raw),
+    platform,
     title: asString(raw.title) ?? 'Untitled video',
     thumbnail: asString(raw.thumbnail),
     description: asString(raw.description),
@@ -376,7 +478,8 @@ export class VideoMetadataService {
 
   constructor(
     private readonly binaryService: BinaryService,
-    private readonly logsDirectory: string = join(app.getPath('userData'), 'logs')
+    private readonly logsDirectory: string = join(app.getPath('userData'), 'logs'),
+    readonly enablePlaylists = false
   ) {}
 
   cancel(requestId: string): void {
@@ -398,12 +501,14 @@ export class VideoMetadataService {
     }
 
     const kind = classifyVideoUrl(validation.normalized);
-    if (kind === 'playlist' || kind === 'channel') {
+    if ((kind === 'playlist' && !this.enablePlaylists) || kind === 'channel') {
       return {
         ok: false,
         error: {
           code: 'UNSUPPORTED_URL',
-          message: 'Only single-video links are supported in this version.'
+          message: this.enablePlaylists
+            ? 'Channel links are not supported.'
+            : 'Only single-video links are supported in this version.'
         }
       };
     }
@@ -413,45 +518,17 @@ export class VideoMetadataService {
     this.controllers.set(requestId, controller);
     let logPath: string | null = null;
     let appendLog: ((chunk: string) => void) | null = null;
-    let flushLog: (() => void) | null = null;
     let closeLog: (() => Promise<void>) | null = null;
 
     try {
       const binaries = this.binaryService.getPaths();
       mkdirSync(this.logsDirectory, { recursive: true });
       logPath = join(this.logsDirectory, `${requestId}.log`);
-      const logStream = createWriteStream(logPath, { flags: 'a' });
-      let pendingLogLine = '';
-      const emitLogLines = (lines: string[]): void => {
-        if (lines.length === 0 || !logPath) {
-          return;
-        }
-
-        const append: DownloadLogAppend = {
-          logPath,
-          lines,
-          timestamp: now()
-        };
-
-        broadcast(IPC_CHANNELS.logs.append, append);
-      };
-      appendLog = (chunk: string): void => {
-        logStream.write(chunk);
-        const parts = `${pendingLogLine}${chunk}`.split(/\r?\n|\r/);
-        pendingLogLine = parts.pop() ?? '';
-        emitLogLines(parts);
-      };
-      flushLog = (): void => {
-        if (pendingLogLine.length > 0) {
-          emitLogLines([pendingLogLine]);
-          pendingLogLine = '';
-        }
-      };
-      closeLog = async (): Promise<void> => {
-        await new Promise<void>((resolve) => {
-          logStream.end(() => resolve());
-        });
-      };
+      const writer = createLogWriter(logPath, (append) =>
+        broadcast(IPC_CHANNELS.logs.append, append)
+      );
+      appendLog = writer.append;
+      closeLog = writer.close;
 
       const emitFetchLifecycle = (state: MetadataFetchLifecycleEvent['state']): void => {
         if (!logPath) {
@@ -482,6 +559,9 @@ export class VideoMetadataService {
         '--skip-download',
         '--no-playlist'
       ];
+      // --no-playlist keeps mixed video/list URLs on the individual video.
+      // --flat-playlist avoids resolving every item when the URL is a collection.
+      if (this.enablePlaylists) args.push('--flat-playlist', '--encoding', 'utf-8');
 
       if (settings.cookiesBrowser !== 'none') {
         args.push('--cookies-from-browser', settings.cookiesBrowser);
@@ -514,7 +594,7 @@ export class VideoMetadataService {
       }
 
       const parsed = JSON.parse(result.stdout) as RawYtDlpMetadata;
-      const metadata = parseMetadata(requestId, normalizedUrl, parsed);
+      const metadata = parseMetadata(requestId, normalizedUrl, parsed, this.enablePlaylists);
       metadata.fetchedAt = now();
       appendLog(`\n[${metadata.fetchedAt}] Fetch completed.\n`);
       emitFetchLifecycle('succeeded');
@@ -561,7 +641,6 @@ export class VideoMetadataService {
       };
     } finally {
       this.controllers.delete(requestId);
-      flushLog?.();
       await closeLog?.();
     }
   }

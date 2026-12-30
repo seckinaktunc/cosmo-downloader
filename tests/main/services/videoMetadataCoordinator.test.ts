@@ -97,6 +97,67 @@ afterEach(() => {
 });
 
 describe('VideoMetadataCoordinator', () => {
+  it('sends new copied links independently of prefetch without replaying stale clipboard contents', async () => {
+    const preferences = { ...settings, clipboardPrefetchEnabled: false, autoPasteLinks: false };
+    const onLink = vi.fn();
+    const fetch = vi.fn();
+    const coordinator = new VideoMetadataCoordinator(
+      { fetch } as unknown as VideoMetadataService,
+      () => preferences,
+      createTempDirectory(),
+      500,
+      600,
+      undefined,
+      onLink
+    );
+    coordinator.startClipboardWatcher();
+    clipboardText = 'https://example.com/old';
+    await vi.advanceTimersByTimeAsync(500);
+    preferences.autoPasteLinks = true;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(onLink).not.toHaveBeenCalled();
+    clipboardText = 'https://example.com/new';
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(onLink).toHaveBeenCalledExactlyOnceWith(clipboardText);
+    expect(fetch).not.toHaveBeenCalled();
+    coordinator.dispose();
+  });
+
+  it('waits for a playlist request, caches it and rejects it as a nested queue item', async () => {
+    const url = 'https://youtube.com/playlist?list=example';
+    const fetch = vi.fn(async (id: string): Promise<IpcResult<VideoMetadata>> => ({
+      ok: true,
+      data: {
+        ...metadata(id, url),
+        playlist: { entries: [{ id: '1', title: 'One', url: 'https://example.com/one' }] }
+      }
+    }));
+    const coordinator = new VideoMetadataCoordinator(
+      { fetch, enablePlaylists: true } as unknown as VideoMetadataService,
+      () => settings,
+      createTempDirectory()
+    );
+    coordinator.startClipboardWatcher();
+    clipboardText = url;
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(fetch).not.toHaveBeenCalled();
+    const result = await coordinator.fetch({ requestId: 'preview', url, settings });
+    expect(result.result).toMatchObject({
+      ok: true,
+      data: { playlist: { entries: [{ title: 'One' }] } }
+    });
+    const nested = await coordinator.fetch({
+      requestId: 'child',
+      url,
+      settings,
+      allowPlaylist: false
+    });
+    expect(nested.result).toMatchObject({ ok: false, error: { code: 'UNSUPPORTED_URL' } });
+    expect((await coordinator.fetch({ requestId: 'again', url, settings })).result.ok).toBe(true);
+    expect(fetch).toHaveBeenCalledOnce();
+    coordinator.dispose();
+  });
+
   it('prefetches copied URLs and serves a later visible fetch from cache', async () => {
     const fetchMock = vi.fn(
       async (requestId: string, url: string): Promise<IpcResult<VideoMetadata>> => ({
