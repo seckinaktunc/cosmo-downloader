@@ -1,4 +1,6 @@
 import { useActiveExportSettings } from '@renderer/hooks/useActiveExportSettings';
+import { formatFileName, downloadDirectory } from '@shared/fileNaming';
+import type { QueueItem } from '@shared/types';
 import {
   buildOutputPath,
   getEditableSavePathParts,
@@ -40,22 +42,32 @@ function FolderPath({ path }: { path: string }): React.JSX.Element {
   );
 }
 
-export function LocationSelector(): React.JSX.Element {
+export function LocationSelector({
+  compact = false,
+  activeDownload
+}: {
+  compact?: boolean;
+  activeDownload?: QueueItem;
+}): React.JSX.Element {
   const { t } = useTranslation();
-  const { metadata, exportSettings, downloadedPath, readOnly, updateExportSettings } =
-    useActiveExportSettings();
-  const settings = useSettingsStore((state) => state.settings);
+  const active = useActiveExportSettings();
+  const { updateExportSettings } = active;
+  const { metadata, exportSettings } = activeDownload ?? active;
+  const downloadedPath = activeDownload ? undefined : active.downloadedPath;
+  const settings = useSettingsStore((state) => activeDownload?.settings ?? state.settings);
   const chooseOutputPath = useSettingsStore((state) => state.chooseOutputPath);
   const [draft, setDraft] = useState<{ sourcePath: string; value: string } | null>(null);
   const [choosing, setChoosing] = useState(false);
   const mounted = useRef(true);
-  const disabled = readOnly || metadata == null || Boolean(downloadedPath);
+  const disabled =
+    !!activeDownload || active.readOnly || metadata == null || Boolean(downloadedPath);
+  const playlist = Boolean(metadata?.playlist);
   const parts = downloadedPath
     ? getStoredSavePathParts(downloadedPath)
     : getEditableSavePathParts(
         exportSettings.savePath,
         exportSettings.outputFormat,
-        Boolean(settings?.createFolderPerDownload)
+        !playlist && Boolean(settings?.createFolderPerDownload)
       );
   const basename = draft?.sourcePath === exportSettings.savePath ? draft?.value : undefined;
 
@@ -77,16 +89,13 @@ export function LocationSelector(): React.JSX.Element {
 
   const resetBasename = (): void => {
     if (disabled || !metadata || !settings) return;
+    const stem = formatFileName(settings.fileNameTemplate ?? '{title}', metadata, exportSettings);
     const savePath = exportSettings.savePath
       ? replaceOutputExtension(
-          resetOutputBasename(exportSettings.savePath, metadata.title),
+          resetOutputBasename(exportSettings.savePath, stem),
           exportSettings.outputFormat
         )
-      : buildOutputPath(
-          settings.lastDownloadDirectory ?? settings.defaultDownloadLocation,
-          metadata.title,
-          exportSettings.outputFormat
-        );
+      : buildOutputPath(downloadDirectory(settings), stem, exportSettings.outputFormat);
     setDraft(null);
     void updateExportSettings({ savePath });
   };
@@ -100,7 +109,8 @@ export function LocationSelector(): React.JSX.Element {
     setChoosing(true);
     try {
       const savePath = await chooseOutputPath({
-        title: metadata.title,
+        title: formatFileName(settings?.fileNameTemplate ?? '{title}', metadata, exportSettings),
+        directoryOnly: playlist,
         outputFormat: exportSettings.outputFormat,
         currentPath: exportSettings.savePath
       });
@@ -113,22 +123,47 @@ export function LocationSelector(): React.JSX.Element {
     }
   };
 
+  const label = t(downloadedPath ? 'exportSettings.openLocation' : 'exportSettings.chooseLocation');
+  const locationButton = {
+    'aria-label': label,
+    disabled: disabled && !downloadedPath,
+    loading: choosing,
+    onClick: () => void handleLocationClick()
+  };
+  if (compact) {
+    const directory = parts?.leadingPath || (settings && downloadDirectory(settings)) || undefined;
+    return (
+      <Button
+        {...locationButton}
+        type="button"
+        variant="outline"
+        size="icon-sm"
+        icon="folder"
+        aria-description={directory}
+        tooltip={
+          <span className="flex min-w-0 flex-col gap-0.5">
+            {label}
+            {directory && (
+              <span dir="ltr" className="line-clamp-4 break-all text-muted-foreground">
+                {directory}
+              </span>
+            )}
+          </span>
+        }
+      />
+    );
+  }
   return (
     <Field
       aria-label={t('exportSettings.savePath')}
-      className="grid h-10 min-w-0 grid-cols-2 gap-0 overflow-hidden rounded-md border"
+      className={`grid h-10 min-w-0 gap-0 overflow-hidden rounded-md border ${playlist ? 'grid-cols-1' : 'grid-cols-2'}`}
     >
       <Button
+        {...locationButton}
         type="button"
         variant="ghost"
-        aria-label={t(
-          downloadedPath ? 'exportSettings.openLocation' : 'exportSettings.chooseLocation'
-        )}
         tooltip={parts?.leadingPath && <span className="break-all">{parts.leadingPath}</span>}
-        disabled={disabled && !downloadedPath}
-        loading={choosing}
-        className="h-full min-w-0 justify-start rounded-none border-0 border-e border-inherit! bg-foreground/5 px-3 hover:bg-foreground/15 focus-visible:ring-inset disabled:opacity-100"
-        onClick={() => void handleLocationClick()}
+        className="h-full min-w-0 justify-start rounded-none border-0 border-e only:border-e-0 border-inherit! bg-foreground/5 px-3 hover:bg-foreground/15 focus-visible:ring-inset disabled:opacity-100"
       >
         <Icon name="folderOpen" className="shrink-0 opacity-50" />
         {parts?.leadingPath ? (
@@ -137,39 +172,41 @@ export function LocationSelector(): React.JSX.Element {
           <span className="truncate text-muted-foreground">{t('exportSettings.noSavePath')}</span>
         )}
       </Button>
-      <div className="flex min-w-0 items-center bg-foreground/5 bg-clip-padding has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring/50">
-        <Button
-          type="button"
-          icon="reload"
-          variant="ghost"
-          size="icon-sm"
-          className="mx-1 shrink-0"
-          aria-label={t('exportSettings.resetFileName')}
-          tooltip={t('exportSettings.resetFileName')}
-          disabled={disabled || choosing || !settings}
-          onClick={resetBasename}
-        />
-        <InputGroupInput
-          aria-label={t('exportSettings.fileName')}
-          placeholder={t('exportSettings.fileNamePlaceholder')}
-          value={basename ?? parts?.basename ?? ''}
-          disabled={disabled || choosing || !exportSettings.savePath}
-          className="h-full min-w-0 px-1"
-          onChange={(event) => {
-            if (exportSettings.savePath) {
-              setDraft({ sourcePath: exportSettings.savePath, value: event.currentTarget.value });
-            }
-          }}
-          onBlur={(event) => commitBasename(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-          }}
-        />
-        <InputGroupText className="shrink-0 px-3">{parts?.trailingSuffix}</InputGroupText>
-      </div>
+      {!playlist && (
+        <div className="flex min-w-0 items-center bg-foreground/5 bg-clip-padding has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring/50">
+          <Button
+            type="button"
+            icon="reload"
+            variant="ghost"
+            size="icon-sm"
+            className="mx-1 shrink-0"
+            aria-label={t('exportSettings.resetFileName')}
+            tooltip={t('exportSettings.resetFileName')}
+            disabled={disabled || choosing || !settings}
+            onClick={resetBasename}
+          />
+          <InputGroupInput
+            aria-label={t('exportSettings.fileName')}
+            placeholder={t('exportSettings.fileNamePlaceholder')}
+            value={basename ?? parts?.basename ?? ''}
+            disabled={disabled || choosing || !exportSettings.savePath}
+            className="h-full min-w-0 px-1"
+            onChange={(event) => {
+              if (exportSettings.savePath) {
+                setDraft({ sourcePath: exportSettings.savePath, value: event.currentTarget.value });
+              }
+            }}
+            onBlur={(event) => commitBasename(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+          />
+          <InputGroupText className="shrink-0 px-3">{parts?.trailingSuffix}</InputGroupText>
+        </div>
+      )}
     </Field>
   );
 }

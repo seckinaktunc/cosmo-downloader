@@ -17,6 +17,7 @@ import {
   isAudioOnlyFormat
 } from '../../../../../shared/formatOptions';
 import { getDisabledCodecOptions } from '../../../../../shared/exportCompatibility';
+import { resolveVideoSelection } from '../../../../../shared/sourceFormats';
 import type { ExportSettings as ExportSettingsValues } from '../../../../../shared/types';
 import { useExportOptions } from '@renderer/v2/useExportOptions';
 import {
@@ -85,9 +86,12 @@ function ExportChoices<T extends string>({
                 >
                   <Field
                     orientation="horizontal"
-                    className={cn('justify-center leading-none', itemDisabled && 'opacity-40')}
+                    className={cn(
+                      'justify-center leading-none',
+                      itemDisabled && 'opacity-65 dark:opacity-40'
+                    )}
                   >
-                    <Icon name={option.icon} className="opacity-50" />
+                    <Icon name={option.icon} className="opacity-75 dark:opacity-50" />
                     {option.label}
                     <RadioGroupItem
                       value={option.value}
@@ -127,9 +131,22 @@ export function ExportSettings(): React.JSX.Element {
   } = useExportOptions();
   const controlsDisabled = readOnly || metadata == null;
   const audioOnly = isAudioOnlyFormat(exportSettings.outputFormat);
-  const resolutionOptions = getResolutionOptions(metadata);
-  const frameRateOptions = getFrameRateOptions(metadata);
+  const resolutionOptions = getResolutionOptions(metadata, exportSettings.resolution);
+  const frameRateOptions = getFrameRateOptions(
+    metadata,
+    exportSettings.resolution,
+    exportSettings.frameRate
+  );
   const disabledCodecs = getDisabledCodecOptions(exportSettings);
+
+  // Manual slider edits save the displayed pair, including any reset to Auto.
+  function changeVideoSelection(
+    change: Partial<Pick<ExportSettingsValues, 'resolution' | 'frameRate'>>
+  ): void {
+    if (metadata?.playlist || metadata?.playlistEntry) updateSettings(change);
+    else if (metadata)
+      updateSettings(resolveVideoSelection(metadata, { ...exportSettings, ...change }));
+  }
 
   useEffect(() => {
     const content = contentRef.current;
@@ -232,7 +249,7 @@ export function ExportSettings(): React.JSX.Element {
           }}
           max={metadata?.duration ?? 0}
           scrubPreview={metadata?.scrubPreview}
-          disabled={controlsDisabled}
+          disabled={controlsDisabled || !!metadata?.playlist}
           invalidLabel={t('exportSettings.trimInvalid')}
           onChange={({ startSeconds, endSeconds }) =>
             void updateExportSettings({
@@ -250,7 +267,7 @@ export function ExportSettings(): React.JSX.Element {
             options={resolutionOptions}
             disabled={controlsDisabled || audioOnly}
             formatLabel={(value) => (value === 'auto' ? t('exportSettings.auto') : `${value}p`)}
-            onChange={(resolution) => updateSettings({ resolution })}
+            onChange={(resolution) => changeVideoSelection({ resolution })}
           />
         </div>
         <div className="min-w-0 p-3">
@@ -259,8 +276,10 @@ export function ExportSettings(): React.JSX.Element {
             value={exportSettings.frameRate}
             options={frameRateOptions}
             disabled={controlsDisabled || audioOnly}
-            formatLabel={(value) => (value === 'auto' ? t('exportSettings.auto') : `${value} fps`)}
-            onChange={(frameRate) => updateSettings({ frameRate })}
+            formatLabel={(value) =>
+              value === 'auto' ? t('exportSettings.auto') : `${Number(value.toFixed(3))} fps`
+            }
+            onChange={(frameRate) => changeVideoSelection({ frameRate })}
           />
         </div>
       </div>

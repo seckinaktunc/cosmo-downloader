@@ -6,6 +6,9 @@ import {
 import { normalizeExportSettings } from '../components/v2/lib/exportSettings';
 import { useActiveExportSettings } from '../hooks/useActiveExportSettings';
 import { useUiStore } from '../stores/uiStore';
+import { useSettingsStore } from '../stores/settingsStore';
+import { getStoredSavePathParts, replaceOutputBasename } from '../lib/outputPath';
+import { formatFileName } from '../../../shared/fileNaming';
 import { updateExportPreferences } from './exportPreferences';
 
 export function useExportOptions(): ReturnType<typeof useActiveExportSettings> & {
@@ -28,8 +31,24 @@ export function useExportOptions(): ReturnType<typeof useActiveExportSettings> &
     if (active.metadata && !active.editable) return;
     const next = { ...exportSettings, ...selectedOptions, ...change };
     updateExportPreferences({ lastUsed: exportOptions(normalizeExportSettings(next, null)) });
-    if (active.editable)
-      void active.updateExportSettings(normalizeExportSettings(next, active.metadata));
+    if (!active.editable) return;
+    const normalized = normalizeExportSettings(next, active.metadata);
+    const template = useSettingsStore.getState().settings?.fileNameTemplate;
+    // Keep automatically generated names in sync without overwriting user edits.
+    if (
+      active.metadata &&
+      normalized.savePath &&
+      template &&
+      /\{(resolution|format)\}/.test(template) &&
+      getStoredSavePathParts(exportSettings.savePath)?.basename ===
+        formatFileName(template, active.metadata, exportSettings)
+    ) {
+      normalized.savePath = replaceOutputBasename(
+        normalized.savePath,
+        formatFileName(template, active.metadata, normalized)
+      );
+    }
+    void active.updateExportSettings(normalized);
   }
 
   return { ...active, exportSettings, selectedOptions, changeOptions };

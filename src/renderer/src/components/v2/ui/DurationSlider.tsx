@@ -148,23 +148,19 @@ function DurationPreview({
         style={{ height: size.height }}
       >
         <div
+          className="absolute bg-no-repeat"
           style={{
-            position: 'absolute',
             left: layout.insetX,
             top: layout.insetY,
             width: layout.renderedTileWidth,
             height: layout.renderedTileHeight,
             backgroundImage: imageUrl ? `url(${JSON.stringify(imageUrl)})` : undefined,
             backgroundSize: `${layout.spriteWidth}px ${layout.spriteHeight}px`,
-            backgroundPosition: `${layout.spriteOffsetX}px ${layout.spriteOffsetY}px`,
-            backgroundRepeat: 'no-repeat'
+            backgroundPosition: `${layout.spriteOffsetX}px ${layout.spriteOffsetY}px`
           }}
         />
       </div>
-      <div
-        className="flex items-center justify-center border-t text-xs font-medium tabular-nums"
-        style={{ height: timeHeight }}
-      >
+      <div className="flex h-8 items-center justify-center border-t text-xs font-medium tabular-nums">
         {formatTimecode(position.timeSeconds)}
       </div>
     </div>,
@@ -381,7 +377,7 @@ function DurationSlider({
   };
 
   return (
-    <Field className={cn('gap-2', controlsDisabled && 'opacity-50')}>
+    <Field className={cn('gap-2', controlsDisabled && 'opacity-90 dark:opacity-50')}>
       <div className="flex items-center justify-between gap-4">
         <FieldTitle id={labelId} className="text-muted-foreground">
           {label}
@@ -434,7 +430,10 @@ function DurationSlider({
           const text = draft?.field === field ? draft.text : formatTimecode(seconds);
           const fieldLabel = field === 'start' ? startLabel : endLabel;
           return (
-            <InputGroup key={field} className="h-auto gap-1 border-0 bg-transparent! shadow-none">
+            <InputGroup
+              key={field}
+              className="h-auto gap-1 border-0 bg-transparent! shadow-none has-disabled:opacity-100 dark:has-disabled:opacity-50"
+            >
               {field === 'start' && (
                 <InputGroupText className="text-xs">{fieldLabel}</InputGroupText>
               )}

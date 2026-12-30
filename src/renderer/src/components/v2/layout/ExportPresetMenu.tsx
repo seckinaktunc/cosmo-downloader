@@ -98,13 +98,23 @@ function PresetNameForm({
   );
 }
 
-export function ExportPresetMenu(): React.JSX.Element {
+export function ExportPresetMenu({
+  compactTrigger
+}: {
+  compactTrigger?: {
+    icon: 'music' | 'video';
+    description: string;
+    disabled: boolean;
+  };
+}): React.JSX.Element {
   const { t } = useTranslation();
+  const compact = !!compactTrigger;
   const { editable, metadata, selectedOptions, changeOptions } = useExportOptions();
   const preferences = useUiStore((state) => state.exportPreferences);
   const saveFailed = useUiStore((state) => state.exportPreferencesError);
   const [expanded, setExpanded] = useState({ video: true, audio: true, custom: true });
   const [saving, setSaving] = useState<ExportOptions | null>(null);
+  const pendingSave = useRef<ExportOptions | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const saveItem = useRef<HTMLDivElement>(null);
   const presets = preferences?.presets ?? [];
@@ -129,7 +139,7 @@ export function ExportPresetMenu(): React.JSX.Element {
           disabled={!!metadata && !editable}
           className={cn('min-h-9 gap-2.5', (matches || custom) && 'pe-8')}
           onSelect={() => {
-            useUiStore.getState().setActiveContent('exportSettings');
+            if (!compact) useUiStore.getState().setActiveContent('exportSettings');
             changeOptions(preset.settings);
           }}
         >
@@ -178,23 +188,38 @@ export function ExportPresetMenu(): React.JSX.Element {
             <Button
               ref={trigger}
               type="button"
-              variant="ghost"
+              variant={compact ? 'outline' : 'ghost'}
               size="icon-sm"
-              icon="chevronDown"
+              icon={compactTrigger?.icon ?? 'chevronDown'}
               aria-label={t('exportPresets.title')}
-              disabled={!preferences}
-              className="absolute inset-e-2 top-1/2 -translate-y-1/2"
-              tooltip={t('exportPresets.tooltip')}
+              aria-description={compactTrigger?.description}
+              disabled={compactTrigger?.disabled || !preferences}
+              className={compact ? undefined : 'absolute inset-e-2 top-1/2 -translate-y-1/2'}
+              tooltip={
+                compactTrigger ? (
+                  <>
+                    {t('exportPresets.title')}
+                    <span className="text-muted-foreground">{compactTrigger.description}</span>
+                  </>
+                ) : (
+                  t('exportPresets.tooltip')
+                )
+              }
             />
           </DropdownMenuTrigger>
         </PopoverAnchor>
         <DropdownMenuContent
-          align="end"
+          side={compact ? 'left' : 'bottom'}
+          align={compact ? 'center' : 'end'}
           sideOffset={10}
           collisionPadding={8}
           className="w-56 border bg-popover/95 text-sm backdrop-blur-xl [scrollbar-width:thin]"
           onCloseAutoFocus={(event) => {
-            if (saving) event.preventDefault();
+            // Open the name field after the menu releases focus so it stays open.
+            if (!pendingSave.current) return;
+            event.preventDefault();
+            setSaving(pendingSave.current);
+            pendingSave.current = null;
           }}
         >
           {saveFailed && (
@@ -233,7 +258,9 @@ export function ExportPresetMenu(): React.JSX.Element {
                       <DropdownMenuItem
                         ref={saveItem}
                         className="h-9 gap-2.5"
-                        onSelect={() => setSaving(selectedOptions)}
+                        onSelect={() => {
+                          pendingSave.current = selectedOptions;
+                        }}
                       >
                         <Icon name="add" />
                         {t('exportPresets.new')}
@@ -257,9 +284,15 @@ export function ExportPresetMenu(): React.JSX.Element {
       </DropdownMenu>
       <PopoverContent
         aria-label={t('exportPresets.new')}
-        align="end"
+        side={compact ? 'left' : 'bottom'}
+        align={compact ? 'center' : 'end'}
+        collisionPadding={compact ? 8 : 0}
         sideOffset={10}
-        className="w-64 rounded-md bg-popover/95 p-3 backdrop-blur-xl"
+        className={cn(
+          'w-64 rounded-md bg-popover/95 p-3 backdrop-blur-xl',
+          compact &&
+            'max-h-(--radix-popover-content-available-height) overflow-y-auto [scrollbar-width:thin]'
+        )}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           trigger.current?.focus();
