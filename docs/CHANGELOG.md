@@ -1,28 +1,32 @@
 # Changelog
 
-## Unreleased
+## v2.0.0
 
 ### Added
 
-- Promoted the new interface to the standard development and production builds. Use `npm run dev` with the existing isolated development profile.
-- Added URL bar search for YouTube, YouTube Music, and SoundCloud, with optional Queue and History results, keyboard shortcuts, and recent searches.
-- Added isolated checks for the real media tools, history retention, shutdown, keyboard interaction and packaged application.
+- Search YouTube, YouTube Music, and SoundCloud from the link bar. You can include Queue and History results and revisit recent searches.
+- Browse playlists, preview individual tracks, and choose whether to include duplicates before adding items to the queue.
+- Run up to five downloads at once, set per-download speed limits and retries, and cancel individual transfers. Cosmo still starts one download at a time by default.
+- Save export presets, choose a default preset, and customize filenames and output folders. Supported GPUs can encode video with automatic CPU fallback.
+- Choose whether to launch at startup, close to the system tray, or prevent sleep during downloads. Click a completion notification to open the folder with the downloaded file selected.
+- Check for downloader engine updates in Preferences and install them independently of app updates.
 
 ### Changed
 
-- Updated yt-dlp to 2026.12.12 and Deno to 2.9.8.
-- Updated FFmpeg and FFprobe to pinned 9.1 builds.
-- Updated Electron to 45.8.3 and refreshed the dependency lock.
-- Made clipboard prefetch opt-in for new profiles and reset. Existing choices are preserved.
-- Preserved retention limits on reset and added a confirmation when lowering limits would remove current history records.
-- Added third-party notices, bundled license texts, npm license generation, and packaged license resources; clarified that the custom non-commercial license covers original Cosmo materials.
+- The redesigned interface replaces the original one. Compact mode keeps export presets and location controls within reach.
+- Downloads show **Preparing...** before the transfer begins and a spinner when the total size is unknown. Progress and time estimates account for separate video and audio transfers.
+- Clipboard metadata lookup is off for new profiles and after a reset. Upgrading keeps your existing choice. Background lookup requires an explicit HTTP or HTTPS link.
+- Choose which history entries to show and how long to keep history and logs. Resetting preferences preserves retention limits. Cosmo asks before a lower history limit removes entries.
+- Improved keyboard access to queue and history actions and localized screen reader announcements for reordering.
+- Updated Electron to 45.8.3, yt-dlp to 2026.12.12, Deno to 2.9.8, and FFmpeg and FFprobe to 9.1-based builds.
 
 ### Fixed
 
-- Verify downloaded tools against pinned digests. Use `--force` to repair a local copy.
-- Reject incomplete fragment transfers and keep export staging on the destination volume. Correct WebM audio selection, container remuxing and clip boundaries.
-- Recover interrupted jobs and protect saved state during writes. Reduce diagnostic exposure of personal data.
-- Preserve provider license and README files when extracting binary archives.
+- Fixed WebM audio selection, clip boundaries, file extensions after conversion, and downloads to a different drive. Small & Shareable now caps video at 720p and 30 fps.
+- Missing media fragments now stop the download. Interrupted jobs no longer appear active after a restart.
+- Downloads of the same link now keep their own export settings and destinations. Removing one export from the queue leaves other versions in place.
+- Cosmo offers recovery options when settings cannot be read and protects existing records from automatic cleanup during recovery.
+- Fixed startup getting stuck when an update fails to install. Reduced exposure of private links and personal paths in logs.
 
 ## v1.1.0
 
