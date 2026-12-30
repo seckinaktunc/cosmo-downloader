@@ -39,9 +39,16 @@ function ensureExecutable(filePath: string): void {
 }
 
 export class BinaryService {
+  private resolveEngine?: () => string | undefined;
+
+  setDownloaderResolver(resolveEngine: () => string | undefined): void {
+    this.resolveEngine = resolveEngine;
+  }
+
   getPaths(): BinaryPaths {
     const directory = join(getResourcesRoot(), 'bin', getPlatformDirectory());
-    const ytdlp = join(directory, executableName('yt-dlp'));
+    const updatedEngine = this.resolveEngine?.();
+    const ytdlp = updatedEngine ?? join(directory, executableName('yt-dlp'));
     const deno = join(directory, executableName('deno'));
     const ffmpeg = join(directory, executableName('ffmpeg'));
     const ffprobe = join(directory, executableName('ffprobe'));
@@ -49,7 +56,7 @@ export class BinaryService {
     this.assertBinary('yt-dlp', ytdlp);
     this.assertBinary('deno', deno);
     this.assertBinary('ffmpeg', ffmpeg);
-    ensureExecutable(ytdlp);
+    if (!updatedEngine) ensureExecutable(ytdlp);
     ensureExecutable(deno);
     ensureExecutable(ffmpeg);
 
