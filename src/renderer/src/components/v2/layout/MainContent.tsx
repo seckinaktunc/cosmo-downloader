@@ -1,7 +1,6 @@
-import type { ContentTabItem } from '@renderer/components/features/ContentTab';
-import { LogsPanel } from '@renderer/components/features/LogsPanel';
-import { PreferencesPanel } from '@renderer/components/features/PreferencesPanel';
 import { ExportSettings } from '@renderer/components/v2/tabs/ExportSettings';
+import { Logs } from '@renderer/components/v2/tabs/Logs';
+import { Preferences } from '@renderer/components/v2/tabs/Preferences';
 import { Icon, type IconName } from '@renderer/components/v2/ui/Icon';
 import {
   ResizableHandle,
@@ -9,41 +8,40 @@ import {
   ResizablePanelGroup
 } from '@renderer/components/v2/ui/Resizable';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@renderer/components/v2/ui/Tabs';
-import React from 'react';
-import { useUiStore } from '@renderer/stores/uiStore';
+import { useTranslation } from 'react-i18next';
+import { useUiStore, type Content } from '@renderer/stores/uiStore';
 import { ExportPresetMenu } from './ExportPresetMenu';
 import { MediaSidebar } from './MediaSidebar';
-import { TooltipProvider } from '../ui/Tooltip';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip';
 
 const exportTooltipDelay = 250;
 
 const tabs: MainContentTabItem[] = [
   {
     id: 'exportSettings',
-    title: 'Export Settings',
     icon: 'adjustments',
     keepMounted: true,
     content: (
       <TooltipProvider delayDuration={exportTooltipDelay} skipDelayDuration={0}>
-        <ExportSettings />
+        <div className="h-full overflow-y-auto [scrollbar-width:none]">
+          <ExportSettings />
+        </div>
       </TooltipProvider>
     )
   },
-  {
-    id: 'preferences',
-    title: 'Preferences',
-    icon: 'settings',
-    content: <PreferencesPanel showAmbientLight />
-  },
-  { id: 'logs', icon: 'logs', content: <LogsPanel /> }
+  { id: 'preferences', icon: 'settings', content: <Preferences /> },
+  { id: 'logs', icon: 'logs', content: <Logs /> }
 ];
 
-type MainContentTabItem = Omit<ContentTabItem, 'id' | 'icon'> & {
-  id: NonNullable<ContentTabItem['id']>;
-  icon?: IconName;
+type MainContentTabItem = {
+  id: NonNullable<Content>;
+  icon: IconName;
+  content: React.ReactNode;
+  keepMounted?: boolean;
 };
 
 export default function MainContent(): React.JSX.Element {
+  const { t } = useTranslation();
   const activeTab = useUiStore((state) => state.activeContent) ?? 'exportSettings';
   const setActiveTab = useUiStore((state) => state.setActiveContent);
 
@@ -63,23 +61,32 @@ export default function MainContent(): React.JSX.Element {
             }}
             className="size-full gap-0 bg-background/50 rounded-lg border overflow-hidden"
           >
-            <TabsList className="grid grid-cols-[1fr_1fr_auto]">
+            <TabsList className="grid shrink-0 grid-cols-[1fr_1fr_auto]">
               {tabs.map((tab) => {
+                const title = t(`${tab.id}.title`);
                 const trigger = (
                   <TabsTrigger
                     key={tab.id}
                     value={tab.id}
-                    aria-label={tab.title ?? tab.id}
+                    aria-label={title}
                     className={tab.id === 'exportSettings' ? 'w-full' : undefined}
                   >
-                    {tab.icon && <Icon name={tab.icon} />}
-                    {tab.title && <span>{tab.title}</span>}
+                    <Icon name={tab.icon} />
+                    {tab.id !== 'logs' && <span>{title}</span>}
                   </TabsTrigger>
                 );
 
-                if (tab.id !== 'exportSettings') {
-                  return trigger;
+                if (tab.id === 'logs') {
+                  return (
+                    <Tooltip key={tab.id}>
+                      <TooltipTrigger asChild>
+                        <span className="inline-flex h-full">{trigger}</span>
+                      </TooltipTrigger>
+                      <TooltipContent>{title}</TooltipContent>
+                    </Tooltip>
+                  );
                 }
+                if (tab.id !== 'exportSettings') return trigger;
 
                 return (
                   <div key={tab.id} className="relative h-full min-w-0">
@@ -96,7 +103,7 @@ export default function MainContent(): React.JSX.Element {
                 key={tab.id}
                 value={tab.id}
                 forceMount={tab.keepMounted ? true : undefined}
-                className="h-full min-h-0 overflow-y-auto data-[state=inactive]:hidden scroll-fade-y"
+                className="min-h-0 min-w-0 overflow-hidden data-[state=inactive]:hidden"
               >
                 {tab.content}
               </TabsContent>
