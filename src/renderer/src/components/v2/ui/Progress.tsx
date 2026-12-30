@@ -16,6 +16,12 @@ function Progress({
   ...props
 }: ProgressProps): React.JSX.Element {
   const percent = ((value ?? 0) / max) * 100;
+  const highlight = shimmer && (
+    <span
+      aria-hidden="true"
+      className="shimmer [--shimmer-color:color-mix(in_oklch,var(--primary)_55%,white)] shimmer-duration-1500 pointer-events-none absolute inset-0 bg-clip-border! text-transparent"
+    />
+  );
 
   return (
     <ProgressPrimitive.Root
@@ -27,17 +33,12 @@ function Progress({
     >
       <ProgressPrimitive.Indicator
         data-slot="progress-indicator"
-        className="size-full bg-linear-to-r from-primary/25 to-primary motion-safe:transition-transform"
-        style={{ transform: `translateX(-${100 - percent}%)` }}
-      />
-      {/* Shimmer across the track until the download reports a nonzero percentage. */}
-      {shimmer && (
-        <span
-          aria-hidden="true"
-          className="shimmer shimmer-color-white/60 shimmer-duration-1500 pointer-events-none absolute inset-y-0 left-0 bg-clip-border! text-transparent"
-          style={{ width: `${percent || 100}%` }}
-        />
-      )}
+        className="relative h-full overflow-hidden bg-linear-to-r from-primary/75 to-primary dark:from-primary/25 motion-safe:transition-[width]"
+        style={{ width: `${percent}%` }}
+      >
+        {value != null && highlight}
+      </ProgressPrimitive.Indicator>
+      {value == null && highlight}
     </ProgressPrimitive.Root>
   );
 }
