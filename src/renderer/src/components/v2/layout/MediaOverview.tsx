@@ -13,9 +13,10 @@ import type { VideoMetadata } from '../../../../../shared/types';
 import { Button } from '../ui/Button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../ui/Empty';
 import { Icon } from '../ui/Icon';
+import { MediaActions, mediaScrollArea } from '../ui/MediaActions';
 import { MediaLink } from '../ui/MediaLink';
+import { MediaThumbnail } from '../ui/MediaThumbnail';
 import { OverviewQueueAction } from './OverviewQueueAction';
-import { OverviewThumbnail } from './OverviewThumbnail';
 
 function closeOverview(): void {
   if (document.activeElement?.closest('#media-overview')) {
@@ -80,7 +81,7 @@ function MediaDetails({ metadata }: { metadata: VideoMetadata }): React.JSX.Elem
   const { t } = useTranslation();
   return (
     <>
-      <OverviewThumbnail metadata={metadata} />
+      <MediaThumbnail metadata={metadata} className="max-h-[45%] border-b [&_img]:object-contain" />
       <div
         className={cn(
           'relative flex min-w-0 shrink-0 flex-col gap-1 p-3',
@@ -98,7 +99,12 @@ function MediaDetails({ metadata }: { metadata: VideoMetadata }): React.JSX.Elem
         </MediaLink>
       </div>
       {metadata.description && (
-        <div className="scroll-fade-y min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 leading-relaxed wrap-anywhere [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin] **:select-text [&_a]:text-foreground [&_p]:text-muted-foreground">
+        <div
+          className={cn(
+            mediaScrollArea,
+            'p-3 leading-relaxed wrap-anywhere **:select-text [&_a]:text-foreground [&_p]:text-muted-foreground'
+          )}
+        >
           {renderFormattedDescription(metadata.description)}
         </div>
       )}
@@ -150,18 +156,18 @@ function EmptyOverview(): React.JSX.Element {
         </EmptyHeader>
       </Empty>
       {!loading && (
-        <div className="flex w-full shrink-0 p-3">
+        <MediaActions>
           <Button
             type="button"
             variant="secondary"
-            className="min-w-0 flex-1 w-full text-muted-foreground"
+            className="bg-foreground/5 text-muted-foreground"
             icon={retry ? 'reload' : 'paste'}
             label={t(retry ? 'queue.actions.retry' : 'actions.pasteToBegin')}
             tooltip={!retry && !clipboardUrl ? t('actions.copyVideoUrlFirst') : undefined}
             disabled={!settings || (!retry && !clipboardUrl)}
             onClick={() => void start()}
           />
-        </div>
+        </MediaActions>
       )}
     </>
   );

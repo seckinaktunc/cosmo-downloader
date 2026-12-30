@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { cn } from '@renderer/lib/utils';
 import type { VideoMetadata } from '../../../../../shared/types';
-import { Button } from '../ui/Button';
-import { Thumbnail } from '../ui/Thumbnail';
+import { Button } from './Button';
+import { Thumbnail } from './Thumbnail';
 
 const actions = [
   { method: 'download', icon: 'download', label: 'download', success: 'saved' },
@@ -12,7 +13,17 @@ const actions = [
 
 type ThumbnailMethod = (typeof actions)[number]['method'];
 
-export function OverviewThumbnail({ metadata }: { metadata: VideoMetadata }): React.JSX.Element {
+type MediaThumbnailProps = {
+  metadata: VideoMetadata;
+  className?: string;
+  children?: ReactNode;
+};
+
+export function MediaThumbnail({
+  metadata,
+  className,
+  children
+}: MediaThumbnailProps): React.JSX.Element {
   const { t } = useTranslation();
   const [pending, setPending] = useState<ThumbnailMethod>();
   const [feedback, setFeedback] = useState<{ method: ThumbnailMethod; ok: boolean }>();
@@ -40,12 +51,12 @@ export function OverviewThumbnail({ metadata }: { metadata: VideoMetadata }): Re
   }
 
   return (
-    <div className="group/thumbnail relative aspect-video max-h-[45%] w-full shrink-0 border-b">
+    <div className={cn('group/thumbnail relative aspect-video w-full shrink-0', className)}>
       <Thumbnail
         src={thumbnail}
         title={title}
         duration={duration}
-        className="size-full rounded-none border-none [&_img]:object-contain"
+        className="size-full rounded-none border-none"
       />
       {thumbnail && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1 bg-black/45 opacity-0 transition-opacity group-hover/thumbnail:pointer-events-auto group-hover/thumbnail:opacity-100 group-focus-within/thumbnail:pointer-events-auto group-focus-within/thumbnail:opacity-100">
@@ -68,6 +79,7 @@ export function OverviewThumbnail({ metadata }: { metadata: VideoMetadata }): Re
           })}
         </div>
       )}
+      {children}
     </div>
   );
 }
