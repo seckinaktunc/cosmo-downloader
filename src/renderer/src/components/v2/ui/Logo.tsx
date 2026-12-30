@@ -7,6 +7,13 @@ import AppIcon from '@renderer/components/miscellaneous/AppIcon';
 const logoDefaults = { width: logoCollection.width, height: logoCollection.height };
 
 const logos = {
+  chrome: { ...logoDefaults, ...logoCollection.icons.chrome },
+  edge: { ...logoDefaults, ...logoCollection.icons['microsoft-edge'] },
+  firefox: { ...logoDefaults, ...logoCollection.icons.firefox },
+  brave: { ...logoDefaults, ...logoCollection.icons.brave },
+  opera: { ...logoDefaults, ...logoCollection.icons.opera },
+  vivaldi: { ...logoDefaults, ...logoCollection.icons.vivaldi },
+  safari: { ...logoDefaults, ...logoCollection.icons.safari },
   google: { ...logoDefaults, ...logoCollection.icons['google-icon'] },
   cosmo: AppIcon,
   instagram: { ...logoDefaults, ...logoCollection.icons['instagram-icon'] },
