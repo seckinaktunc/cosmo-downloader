@@ -1,15 +1,39 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
-import { existsSync, readdirSync, statSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { runSmoke } from './verify-smoke.mjs';
 import { join, resolve } from 'path';
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'url';
 
 const SMOKE_TEST_TIMEOUT_MS = 60_000;
 
-export function getLinuxSmokeTestArgs(
-  artifact
-) {
-  return ['-a', artifact, '--no-sandbox'];
+export function getLinuxSmokeTestArgs(artifact) {
+  return ['-a', artifact];
+}
+
+export function verifyDesktopEntry(contents) {
+  const command = contents.split(/\r?\n/).find((line) => line.startsWith('Exec='));
+  if (!command || !/^Exec=AppRun\s+%U\s*$/.test(command))
+    throw new Error('Unexpected AppImage desktop launcher. Expected Exec=AppRun %U.');
+}
+
+// Inspect the desktop integration in the actual artifact, not just builder options.
+function checkLauncher(artifact) {
+  const directory = mkdtempSync(join(tmpdir(), 'cosmo-appimage-'));
+  try {
+    execFileSync(resolve(artifact), ['--appimage-extract', '*.desktop'], {
+      cwd: directory,
+      timeout: SMOKE_TEST_TIMEOUT_MS,
+      stdio: 'pipe'
+    });
+    const root = join(directory, 'squashfs-root');
+    const entries = readdirSync(root).filter((name) => name.endsWith('.desktop'));
+    if (entries.length !== 1) throw new Error('Expected exactly one AppImage desktop entry.');
+    verifyDesktopEntry(readFileSync(join(root, entries[0]), 'utf8'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 export function getLinuxAppImageArtifact(distDir = 'dist') {
@@ -33,6 +57,7 @@ export async function verifyLinuxPackage({
   timeoutMs = SMOKE_TEST_TIMEOUT_MS,
   getArtifact = getLinuxAppImageArtifact,
   pathExists = existsSync,
+  verifyLauncher = checkLauncher,
   spawnProcess = spawn
 } = {}) {
   if (platform !== 'linux') {
@@ -48,55 +73,18 @@ export async function verifyLinuxPackage({
     throw new Error(`Linux AppImage artifact is missing: ${artifact}`);
   }
 
-  await new Promise((resolvePromise, reject) => {
-    const child = spawnProcess('xvfb-run', getLinuxSmokeTestArgs(artifact), {
-      stdio: 'inherit',
-      shell: false,
-      env: {
-        ...env,
-        APPIMAGE_EXTRACT_AND_RUN: '1',
-        COSMO_SMOKE_TEST: '1'
-      }
-    });
-
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      child.kill('SIGKILL');
-      reject(new Error(`Linux AppImage smoke test timed out after ${timeoutMs}ms.`));
-    }, timeoutMs);
-
-    child.on('error', (error) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      clearTimeout(timer);
-      reject(error);
-    });
-
-    child.on('close', (exitCode, signal) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      clearTimeout(timer);
-
-      if (exitCode === 0) {
-        resolvePromise();
-        return;
-      }
-
-      const outcome = signal ? `signal ${signal}` : `code ${exitCode}`;
-      reject(new Error(`Linux AppImage smoke test failed with ${outcome}.`));
-    });
-  });
+  await verifyLauncher(artifact);
+  const cleanEnv = { ...env, APPIMAGE_SILENT_INSTALL: '1' };
+  delete cleanEnv.APPIMAGE_EXTRACT_AND_RUN;
+  const options = {
+    command: 'xvfb-run',
+    args: getLinuxSmokeTestArgs(artifact),
+    timeoutMs,
+    spawnProcess
+  };
+  // A normal FUSE mount is read-only. Extraction alone cannot exercise that case.
+  await runSmoke({ ...options, env: cleanEnv });
+  await runSmoke({ ...options, env: { ...cleanEnv, APPIMAGE_EXTRACT_AND_RUN: '1' } });
 }
 
 if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])) {

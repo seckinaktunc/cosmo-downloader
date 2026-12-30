@@ -1,10 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
-import { EventEmitter } from 'events'
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'events';
 import {
   getLinuxSmokeTestArgs,
   getLinuxAppImageArtifactWithFs,
+  verifyDesktopEntry,
   verifyLinuxPackage
-} from '../../scripts/verify-linux-package.mjs'
+} from '../../scripts/verify-linux-package.mjs';
 
 describe('getLinuxAppImageArtifactWithFs', () => {
   it('picks the newest AppImage artifact in the dist directory', () => {
@@ -13,77 +16,89 @@ describe('getLinuxAppImageArtifactWithFs', () => {
       stat: (filePath) => ({
         mtimeMs: String(filePath).includes('1.0.4') ? 2 : 1
       })
-    })
+    });
 
-    expect(artifact).toContain('1.0.4.AppImage')
-  })
-})
+    expect(artifact).toContain('1.0.4.AppImage');
+  });
+});
 
 describe('verifyLinuxPackage', () => {
-  it('always adds --no-sandbox for the AppImage smoke test', () => {
-    expect(getLinuxSmokeTestArgs('dist/cosmo.AppImage')).toEqual([
-      '-a',
-      'dist/cosmo.AppImage',
-      '--no-sandbox'
-    ])
-  })
+  it('requires the desktop launcher without Chromium sandbox overrides', () => {
+    expect(getLinuxSmokeTestArgs('dist/cosmo.AppImage')).toEqual(['-a', 'dist/cosmo.AppImage']);
+    expect(() => verifyDesktopEntry('[Desktop Entry]\nExec=AppRun %U\n')).not.toThrow();
+    expect(() => verifyDesktopEntry('[Desktop Entry]\nExec=AppRun --no-sandbox %U\n')).toThrow(
+      'desktop launcher'
+    );
+    expect(() => verifyDesktopEntry('[Desktop Entry]')).toThrow('desktop launcher');
+  });
 
-  it('passes when the packaged app exits cleanly', async () => {
-    const child = new EventEmitter() as EventEmitter & { kill: ReturnType<typeof vi.fn> }
-    child.kill = vi.fn()
+  const fakeFile = {
+    platform: 'linux',
+    getArtifact: () => 'dist/cosmo.AppImage',
+    pathExists: () => true,
+    verifyLauncher: vi.fn(),
+    timeoutMs: 1000
+  };
 
-    const spawnProcess = vi.fn(() => {
-      queueMicrotask(() => child.emit('close', 0, null))
-      return child
-    })
-
+  it('tests mounted and extracted launch with independent profiles and readiness proof', async () => {
+    const spawnProcess = vi.fn(
+      (_command: string, _args: string[], options: { env: Record<string, string> }) => {
+        const child = new EventEmitter();
+        writeFileSync(
+          join(options.env.COSMO_SMOKE_PROFILE, 'verified.json'),
+          JSON.stringify({ ok: true })
+        );
+        queueMicrotask(() => child.emit('close', 0, null));
+        return child;
+      }
+    );
+    await verifyLinuxPackage({
+      ...fakeFile,
+      env: { APPIMAGE_EXTRACT_AND_RUN: '1', ELECTRON_DISABLE_SANDBOX: '1' },
+      spawnProcess
+    });
+    expect(fakeFile.verifyLauncher).toHaveBeenCalledWith('dist/cosmo.AppImage');
+    expect(spawnProcess).toHaveBeenCalledTimes(2);
+    const [first, second] = spawnProcess.mock.calls;
+    for (const [command, args, { env }] of [first, second]) {
+      expect(command).toBe('xvfb-run');
+      expect(args).toEqual([
+        '-a',
+        'dist/cosmo.AppImage',
+        '--user-data-dir=' + env.COSMO_SMOKE_PROFILE
+      ]);
+      expect(env.COSMO_SMOKE_TEST).toBe('1');
+      expect(env.APPIMAGE_SILENT_INSTALL).toBe('1');
+      expect(env.ELECTRON_DISABLE_SANDBOX).toBeUndefined();
+    }
+    expect(first[2].env.APPIMAGE_EXTRACT_AND_RUN).toBeUndefined();
+    expect(second[2].env.APPIMAGE_EXTRACT_AND_RUN).toBe('1');
+    expect(first[2].env.COSMO_SMOKE_PROFILE).not.toBe(second[2].env.COSMO_SMOKE_PROFILE);
+  });
+  it('fails before launching if the desktop entry is unsafe', async () => {
+    const spawnProcess = vi.fn();
     await expect(
       verifyLinuxPackage({
-        platform: 'linux',
-        getArtifact: () => 'dist/cosmo.AppImage',
-        pathExists: () => true,
+        ...fakeFile,
         spawnProcess,
-        timeoutMs: 1000
+        verifyLauncher: () => verifyDesktopEntry('Exec=AppRun --no-sandbox %U')
       })
-    ).resolves.toBeUndefined()
-
-    expect(spawnProcess).toHaveBeenCalledWith(
-      'xvfb-run',
-      ['-a', 'dist/cosmo.AppImage', '--no-sandbox'],
-      expect.objectContaining({
-        env: expect.objectContaining({
-          APPIMAGE_EXTRACT_AND_RUN: '1',
-          COSMO_SMOKE_TEST: '1'
-        })
-      })
-    )
-  })
-
-  it('fails when the packaged app exits unsuccessfully', async () => {
-    const child = new EventEmitter() as EventEmitter & { kill: ReturnType<typeof vi.fn> }
-    child.kill = vi.fn()
-
+    ).rejects.toThrow('desktop launcher');
+    expect(spawnProcess).not.toHaveBeenCalled();
+  });
+  it.each([
+    [1, 'code 1'],
+    [0, 'readiness proof']
+  ] as const)('rejects missing proof or failure, code %i', async (code, expected) => {
     const spawnProcess = vi.fn(() => {
-      queueMicrotask(() => child.emit('close', 1, null))
-      return child
-    })
-
-    await expect(
-      verifyLinuxPackage({
-        platform: 'linux',
-        getArtifact: () => 'dist/cosmo.AppImage',
-        pathExists: () => true,
-        spawnProcess,
-        timeoutMs: 1000
-      })
-    ).rejects.toThrow('code 1')
-  })
-
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit('close', code, null));
+      return child;
+    });
+    await expect(verifyLinuxPackage({ ...fakeFile, spawnProcess })).rejects.toThrow(expected);
+    expect(spawnProcess).toHaveBeenCalledTimes(1);
+  });
   it('fails outside Linux', async () => {
-    await expect(
-      verifyLinuxPackage({
-        platform: 'win32'
-      })
-    ).rejects.toThrow('must run on Linux')
-  })
-})
+    await expect(verifyLinuxPackage({ platform: 'win32' })).rejects.toThrow('must run on Linux');
+  });
+});
