@@ -35,11 +35,11 @@ function Slider({
     >
       <SliderPrimitive.Track
         data-slot="slider-track"
-        className="relative grow overflow-hidden rounded-full bg-muted data-[orientation=horizontal]:h-2 data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-1"
+        className="relative grow overflow-hidden rounded-full bg-foreground/15 dark:bg-muted data-[orientation=horizontal]:h-2 data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-1"
       >
         <SliderPrimitive.Range
           data-slot="slider-range"
-          className="absolute bg-linear-to-r from-primary/50 to-primary select-none data-[orientation=horizontal]:h-full data-[orientation=vertical]:w-full"
+          className="absolute bg-linear-to-r from-primary/75 to-primary dark:from-primary/50 select-none data-[orientation=horizontal]:h-full data-[orientation=vertical]:w-full"
         />
       </SliderPrimitive.Track>
       {Array.from({ length: _values.length }, (_, index) => (
@@ -48,7 +48,7 @@ function Slider({
           key={index}
           aria-label={thumbLabels?.[index]}
           aria-valuetext={thumbValueTexts?.[index]}
-          className="relative block size-4 shrink-0 rounded-full bg-white transition-[color,box-shadow,scale] select-none after:absolute after:-inset-2 hover:scale-125 focus-visible:outline-hidden active:scale-110 disabled:pointer-events-none disabled:opacity-50"
+          className="relative block size-4 shrink-0 rounded-full bg-foreground dark:bg-white transition-[color,box-shadow,scale] select-none after:absolute after:-inset-2 hover:scale-125 focus-visible:outline-hidden active:scale-110 disabled:pointer-events-none disabled:opacity-50"
         />
       ))}
     </SliderPrimitive.Root>

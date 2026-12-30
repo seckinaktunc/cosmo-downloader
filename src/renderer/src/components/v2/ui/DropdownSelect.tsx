@@ -62,7 +62,10 @@ export function DropdownSelect({
           <Icon name="chevronDown" className="size-4 opacity-50" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="max-h-72 min-w-48 max-w-[calc(100vw-2rem)]">
+      <DropdownMenuContent
+        sideOffset={10}
+        className="w-56 max-w-[calc(100vw-2rem)] border bg-popover/95 text-sm backdrop-blur-xl"
+      >
         <DropdownMenuRadioGroup
           value={value}
           onValueChange={(next) => {
@@ -75,9 +78,10 @@ export function DropdownSelect({
               key={option.value}
               value={option.value}
               textValue={option.label}
+              className="h-9 gap-2.5"
               disabled={option.disabled}
             >
-              {option.icon}
+              {option.icon && <span className="flex w-5 justify-center">{option.icon}</span>}
               {option.label}
             </DropdownMenuRadioItem>
           ))}
