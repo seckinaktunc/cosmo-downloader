@@ -52,7 +52,12 @@ function Thumbnail({
           className="size-full object-cover"
         />
       ) : (
-        <Icon name="photo" className="h-2/5 w-auto opacity-15" strokeWidth={1} aria-hidden="true" />
+        <Icon
+          name="photo"
+          className="h-2/5 w-auto opacity-40 dark:opacity-15"
+          strokeWidth={1}
+          aria-hidden="true"
+        />
       )}
       {duration != null && duration > 0 && (
         <span className="absolute end-[0.25em] bottom-[0.25em] rounded-sm bg-black/75 px-[0.4em] py-[0.1em] font-semibold text-white tabular-nums">

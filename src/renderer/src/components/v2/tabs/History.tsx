@@ -6,6 +6,7 @@ import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { historyRows } from '@renderer/v2/mediaTabs';
 import { useMediaSelection } from '@renderer/v2/useMediaSelection';
+import { usePlaylistQueue } from '@renderer/v2/playlistQueue';
 import { Button } from '../ui/Button';
 import { Icon } from '../ui/Icon';
 import { MediaList, MediaRow } from '../ui/MediaList';
@@ -13,7 +14,10 @@ import { MediaList, MediaRow } from '../ui/MediaList';
 export function History(): React.JSX.Element {
   const { t } = useTranslation();
   const history = useHistoryStore();
-  const activeId = useQueueStore((state) => state.activeItemId);
+  const queue = useQueueStore((state) => state.items);
+  const activeIds = new Set(
+    queue.filter((item) => item.status === 'active').map((item) => item.id)
+  );
   const downloading = useDownloadStore(
     (state) => state.stage === 'downloading' || state.stage === 'processing'
   );
@@ -55,10 +59,14 @@ export function History(): React.JSX.Element {
     >
       {entries.map((entry) => {
         const action = getHistoryQueueAction(entry.status);
-        const label = action === 'download' ? t('queue.add') : t('history.actions.requeue');
+        const label = entry.metadata.playlist
+          ? t('playlist.addAll')
+          : action === 'download'
+            ? t('queue.add')
+            : t('history.actions.requeue');
         const running =
           entry.status === 'started' &&
-          (entry.queueItemId ? entry.queueItemId === activeId : downloading);
+          (entry.queueItemId ? activeIds.has(entry.queueItemId) : downloading);
         return (
           <div key={entry.id} role="listitem">
             <MediaRow
@@ -95,7 +103,11 @@ export function History(): React.JSX.Element {
                   size="icon-sm"
                   aria-label={label}
                   tooltip={label}
-                  onClick={() => void enqueue(entry.id)}
+                  onClick={() =>
+                    entry.metadata.playlist
+                      ? usePlaylistQueue.getState().request(entry.metadata, entry.exportSettings)
+                      : void enqueue(entry.id)
+                  }
                 />
               )}
             </MediaRow>

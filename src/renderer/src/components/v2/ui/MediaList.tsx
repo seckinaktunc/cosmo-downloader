@@ -10,14 +10,16 @@ import type {
   QueueItem
 } from '../../../../../shared/types';
 import { Button } from './Button';
+import { ConfirmClearButton } from './ConfirmClearButton';
 import { Empty, EmptyMedia, EmptyTitle } from './Empty';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from './HoverCard';
-import { Icon } from './Icon';
-import { MediaActions } from './MediaActions';
+import { Icon, type IconName } from './Icon';
+import { MediaActions, mediaScrollArea } from './MediaActions';
 import { MediaCard, MediaDate } from './MediaCard';
 import { Progress } from './Progress';
 import type { SortableRow } from './Sortable';
 import { Thumbnail } from './Thumbnail';
+import { Tooltip, TooltipContent, TooltipTrigger } from './Tooltip';
 
 type MediaListProps = {
   selection: MediaSelection;
@@ -27,7 +29,6 @@ type MediaListProps = {
   canClear?: boolean;
   onClear: () => Promise<void>;
   onDelete: (ids: string[]) => Promise<void>;
-  controls?: ReactNode;
   children: ReactNode;
 };
 
@@ -39,14 +40,25 @@ export function MediaList({
   canClear = !empty,
   onClear,
   onDelete,
-  controls,
   children
 }: MediaListProps): React.JSX.Element {
   const { t } = useTranslation();
   const list = useRef<HTMLDivElement>(null);
   const { tab, activeId, selectedIds, clear } = selection;
   const count = selectedIds.size;
-  const hasActions = canClear || !!controls;
+  const confirmHistory = tab === 'history' && count === 0;
+  const clearButton = (
+    <Button
+      type="button"
+      variant={count ? 'destructive' : 'secondary'}
+      className={count ? undefined : 'bg-foreground/5 text-muted-foreground'}
+      icon="trash"
+      label={count ? t('actions.deleteCount', { count }) : t('actions.clear')}
+      onClick={
+        confirmHistory ? undefined : () => void (count ? onDelete([...selectedIds]) : onClear())
+      }
+    />
+  );
 
   useEffect(() => {
     if (activeId) {
@@ -55,12 +67,12 @@ export function MediaList({
   }, [activeId]);
 
   return (
-    <section className="relative flex h-full min-h-0 flex-col">
+    <section className="flex h-full min-h-0 flex-col inert:opacity-0 motion-safe:transition-opacity">
       <div
         ref={list}
         role="list"
         aria-label={t(`${tab}.title`)}
-        className="scroll-fade-y min-h-0 flex-1 divide-y overflow-x-hidden overflow-y-auto overscroll-contain inert:opacity-0 motion-safe:transition-opacity [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]"
+        className={cn(mediaScrollArea, '[&>[role=listitem]]:border-b')}
         onClick={(event) => {
           if (event.target === event.currentTarget) clear();
         }}
@@ -81,29 +93,22 @@ export function MediaList({
         )}
       </div>
       {error && (
-        <p
-          role="alert"
-          className={cn(
-            'line-clamp-2 shrink-0 px-3 pb-2 text-xs text-destructive inert:opacity-0 motion-safe:transition-opacity',
-            hasActions && 'mb-16'
-          )}
-        >
+        <p role="alert" className="line-clamp-2 shrink-0 px-3 py-2 text-xs text-destructive">
           {error}
         </p>
       )}
-      {hasActions && (
+      {canClear && (
         <MediaActions>
-          {canClear && (
-            <Button
-              type="button"
-              variant={count ? 'destructive' : 'secondary'}
-              className={count ? undefined : 'bg-foreground/5 text-muted-foreground'}
-              icon="trash"
-              label={count ? t('actions.deleteCount', { count }) : t('actions.clear')}
-              onClick={() => void (count ? onDelete([...selectedIds]) : onClear())}
+          {confirmHistory ? (
+            <ConfirmClearButton
+              label={t('preferences.clearHistory')}
+              description={t('preferences.clearHistoryDescription')}
+              trigger={clearButton}
+              onConfirm={onClear}
             />
+          ) : (
+            clearButton
           )}
-          {controls}
         </MediaActions>
       )}
     </section>
@@ -122,17 +127,17 @@ type MediaRowProps = {
   onRemove: () => Promise<void>;
 };
 
-const statusColors = {
-  fetched: 'bg-blue',
-  fetch_failed: 'bg-destructive',
-  pending: 'bg-yellow',
-  paused: 'bg-yellow',
-  active: 'bg-green',
-  started: 'bg-blue',
-  completed: 'bg-green',
-  failed: 'bg-destructive',
-  cancelled: 'bg-neutral-400'
-} satisfies Record<MediaRowProps['item']['status'], string>;
+const statusIcons = {
+  fetched: { icon: 'cloudCheck', color: 'text-blue' },
+  fetch_failed: { icon: 'cloudX', color: 'text-red-400 dark:text-destructive' },
+  pending: { icon: 'clock', color: 'text-yellow' },
+  paused: { icon: 'pause', color: 'text-yellow' },
+  active: { icon: 'download', color: 'text-green' },
+  started: { icon: 'download', color: 'text-blue' },
+  completed: { icon: 'check', color: 'text-green' },
+  failed: { icon: 'warning', color: 'text-red-400 dark:text-destructive' },
+  cancelled: { icon: 'none', color: 'text-white' }
+} satisfies Record<MediaRowProps['item']['status'], { icon: IconName; color: string }>;
 
 function HistoryProgress({
   entry,
@@ -173,6 +178,7 @@ export function MediaRow({
   const sorting = sortable?.isSorting;
   const remove = t(item.status === 'active' ? 'queue.actions.skip' : 'queue.actions.remove');
   const uploader = item.metadata.uploader || t('metadata.unknownUploader');
+  const indicator = statusIcons[running ? 'active' : item.status];
 
   return (
     <HoverCard
@@ -212,21 +218,38 @@ export function MediaRow({
               activator ? 'cursor-grab touch-none active:cursor-grabbing' : 'cursor-pointer'
             )}
             onClick={(event) => selection.activate(event, item.id)}
-          />
+          >
+            {/* Keep the badge in the row button so dragging and selection work over it too. */}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  data-slot="media-status"
+                  role="img"
+                  aria-label={status}
+                  className={cn(
+                    'absolute start-3 top-2.5 z-10 grid size-4 place-items-center rounded-sm bg-black/90 ring-1 ring-white/25',
+                    indicator.color,
+                    sorting && 'pointer-events-none'
+                  )}
+                >
+                  <Icon
+                    name={indicator.icon}
+                    aria-hidden="true"
+                    strokeWidth={2.5}
+                    className={cn('size-3.5', running && 'motion-safe:animate-pulse')}
+                  />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{status}</TooltipContent>
+            </Tooltip>
+          </button>
           <div className="pointer-events-none relative shrink-0">
             <Thumbnail src={item.metadata.thumbnail} duration={item.metadata.duration} size="sm" />
             {children && !sorting && (
-              <div className="absolute inset-0 hidden items-center justify-center rounded-md bg-black/70 text-white empty:hidden! group-hover/row:flex group-has-[:focus-visible]/row:flex [&_button]:pointer-events-auto">
+              <div className="absolute inset-0 hidden items-center justify-center rounded-md bg-black/70 text-white empty:hidden! group-hover/row:flex group-has-[:focus-visible]/row:flex [&_button]:pointer-events-auto [&_button:hover]:text-white">
                 {children}
               </div>
             )}
-            <span
-              aria-hidden="true"
-              className={cn(
-                'absolute start-1.5 top-1.5 size-2 rounded-full ring-2 ring-black/65',
-                running ? 'bg-green motion-safe:animate-pulse' : statusColors[item.status]
-              )}
-            />
           </div>
           <div className="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5 pe-5">
             <span id={description} className="sr-only">
@@ -273,7 +296,7 @@ export function MediaRow({
         side="right"
         sideOffset={8}
         collisionPadding={8}
-        className="no-drag max-h-(--radix-hover-card-content-available-height) w-80 overflow-x-hidden overflow-y-auto p-0"
+        className="[-webkit-app-region:no-drag] max-h-(--radix-hover-card-content-available-height) w-80 overflow-x-hidden overflow-y-auto p-0"
       >
         <MediaCard item={item} progress={running ? progress : undefined}>
           {children}

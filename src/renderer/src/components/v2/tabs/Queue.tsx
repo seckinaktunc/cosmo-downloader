@@ -36,7 +36,9 @@ function QueueRow({
       running={running}
       progress={progress}
       onRemove={() =>
-        running ? useQueueStore.getState().skipActive() : useQueueStore.getState().remove(item.id)
+        running
+          ? useQueueStore.getState().skipActive(item.id)
+          : useQueueStore.getState().remove(item.id)
       }
     >
       {retry && (
