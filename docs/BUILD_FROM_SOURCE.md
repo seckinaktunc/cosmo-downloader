@@ -4,7 +4,7 @@ This guide covers local development and packaging for Windows, Linux, and macOS.
 
 ## Prerequisites
 
-- **[Node.js](https://nodejs.org/) 22.x** and **npm**
+- **[Node.js](https://nodejs.org/) 24.x** and **npm**
 - **[Git](https://git-scm.com/)**
 - For Windows builds: **Developer Mode enabled** (or an Administrator shell) so `electron-builder` can create symlinks during packaging. The `preflight:win-symlink` script will tell you if this is not set up.
 - For macOS release builds: run the release packaging steps on macOS.
@@ -22,18 +22,22 @@ npm run download:binaries:current
 
 ### Bundled tool versions
 
-The downloader currently uses yt-dlp **2026.12.12**, Deno **2.9.8**, and FFmpeg / ffprobe **9.1** on Windows and macOS. Linux uses the maintained **9.0 release branch** from FFmpeg-Builds, replacing the old John Van Sickle 7.0.2 builds. Linux binaries require **glibc 2.28+ and kernel 4.18+**. Release packaging currently targets Windows x64, Linux x64, and macOS x64 / ARM64; the downloader also has Windows ARM64 and Linux ARM64 manifests. Windows ARM64 uses x64 yt-dlp / FFmpeg under emulation and native Deno.
+The downloader currently uses yt-dlp **2026.12.12**, Deno **2.9.8**, and FFmpeg / ffprobe **9.1** on Windows and macOS. Linux uses a dated FFmpeg-Builds 9.1 snapshot. Linux binaries require **glibc 2.28+ and kernel 4.18+**. Release packaging currently targets Windows x64, Linux x64, and macOS x64 / ARM64; the downloader also has Windows ARM64 and Linux ARM64 manifests. Windows ARM64 uses x64 yt-dlp / FFmpeg under emulation and native Deno.
 
-Downloads are cached by source URL in `resources/bin/<platform-arch>/.downloads.json`. Changing a pinned version or provider refreshes the affected binaries automatically. Existing files without cache metadata are downloaded again once. Use `--force` to refresh a rolling upstream build, repair a cached binary, or restore provider notices:
+The build pins tool sources and SHA-256 digests. A cache hit requires a matching receipt and verified local executable. See [Media tool verification](BINARY_PROVENANCE.md). To repair cached files or restore provider notices, run the following commands.
 
 ```bash
 npm run download:binaries:current -- --force
 node scripts/download-binaries.mjs --platform linux-x64 --force
 ```
 
-Windows and macOS FFmpeg URLs are versioned. The Linux provider's `latest` URLs track builds of the 9.0 release branch, so retain the actual downloaded version/configuration when preparing a release. The [third-party notices](../THIRD_PARTY_NOTICES.md) list providers, license texts, and corresponding-source requirements. Binary archive notices are preserved beside the tools, and shared license texts are included in packaged apps.
+Check the [third-party notices](../THIRD_PARTY_NOTICES.md) and the release evidence requirements before distributing any installer.
 
-The npm dependencies use the latest versions within the existing declared compatibility ranges as of 2026-11-23. Major-version migrations (including Electron, Vite, TypeScript, and ESLint) are separate work. Use `npm ci` to reproduce the checked-in lockfile.
+Use `npm ci` to reproduce the lockfile. The application depends on Electron 45's asynchronous clipboard API. The lock includes overrides for affected semver, minimatch and tar versions. Test platform packaging as well as the app before refreshing these pins.
+
+After `npm run build`, run `npm run verify:smoke`, `node tests/renderer/queue-smoke.mjs` and `node tests/main/retention-smoke.mjs` to check the production bundle with temporary profiles. Run `npm run test:media` for the synthetic loopback media suite. The media tests require the current platform's prepared binaries.
+
+On Linux, the AppImage requires a functioning Chromium sandbox. Ensure the host permits unprivileged user namespaces for the application. Launchers that disable the sandbox are rejected.
 
 ## Run in dev
 
@@ -43,22 +47,11 @@ npm run dev
 
 Starts the app with hot reload for the renderer.
 
-### V2 interface development
-
-```bash
-npm run dev:v2
-```
-
-Opens a separate development app with the V2 interface and hot reload. Build
-the new UI under `src/renderer/src/components/v2/`, starting with `App.tsx`. Its
-entry point is `src/renderer/src/v2/main.tsx`, its stylesheet is
-`src/renderer/src/v2/globals.css`, and its HTML entry is `src/renderer/v2.html`.
-
-V2 uses the existing main process, preload API (`window.cosmo`), and Zustand stores
+The single interface uses the main process, preload API (`window.cosmo`), and Zustand stores
 under `src/renderer/src/stores/`. The `useAppServices` hook initializes settings,
 history, queue, search, updates, and event subscriptions.
 
-In the full V2 window, pick YouTube, YouTube Music, or SoundCloud from the logo
+In the full window, pick YouTube, YouTube Music, or SoundCloud from the logo
 in the URL bar. You can also type `@yt `, `@music `, or `@sc ` before a query.
 Search runs after a 600 ms pause once you enter three characters. Press Enter
 to search immediately, including shorter queries. Use the arrow keys and Enter
@@ -77,7 +70,7 @@ remaining. With simultaneous downloads, the button shows combined progress.
 Hover over an individual bar to see that item's details and progress.
 
 The left sidebar has **Queue** on the left and **History** on the right.
-V2 opens History on first launch and remembers the last tab you used.
+Cosmo opens History on first launch and remembers the last tab you used.
 Hover over a row for media details. Hover over the image in the card to
 save the thumbnail, copy it, or open it in your browser.
 
@@ -133,23 +126,15 @@ With **Auto** resolution, you can choose a frame rate across all resolutions.
 Open the arrow beside **Export Settings** to browse Video, Audio, and Custom
 presets. Under **Custom**, choose **Save as new preset** to name the current
 settings. Hover over a custom preset or focus it with the keyboard to reveal
-the **×** button. V2 remembers manual changes across restarts. Each new file
+the **×** button. Cosmo remembers manual changes across restarts. Each new file
 gets its own name and starts with the full duration selected.
 
-You can run `npm run dev` and `npm run dev:v2` side by side. V2 uses `out-v2/` for
-build output and a separate `cosmo-downloader-v2-dev` profile under Electron's
-application-data directory. Its settings, queue, history, logs, and caches are
-separate from the current app. Downloaded media still uses the configured output
-folder.
-
-For an additional temporary profile, forward Electron arguments with a second
-`--`: `npm run dev:v2 -- -- --user-data-dir=/absolute/path/to/profile`.
-
-V2 components and styles are excluded from the current UI's TypeScript project
-and Tailwind source scan. Check V2 separately with `npm run typecheck:v2`.
-`npm run build` and packaged releases continue to use the current interface.
-Keep redesign work in the V2 directories; edits to shared services, stores, and
-components affect both interfaces when they use them.
+Development continues to use the isolated `cosmo-downloader-v2-dev` profile.
+Packaged releases keep their original profile. Media uses the configured output
+directory. To use a separate test profile run
+`npm run dev -- -- --user-data-dir=/absolute/path/to/profile`.
+The renderer at `src/renderer/index.html` and the splash are built into `out/`.
+Run `npm run typecheck` to check all processes.
 
 ## Local builds
 

@@ -4,20 +4,24 @@
 
 ### Added
 
-- Added `npm run dev:v2` with a separate interface under `components/v2`, hot reload, a separate development profile and build output, and access to the existing stores and backend APIs.
-- Added V2 URL bar search for YouTube, YouTube Music, and SoundCloud, with optional Queue and History results, keyboard shortcuts, and recent searches.
-- Added `npm run typecheck:v2`; V2 UI files are excluded from the current interface's typecheck and Tailwind source scan.
+- Promoted the new interface to the standard development and production builds. Use `npm run dev` with the existing isolated development profile.
+- Added URL bar search for YouTube, YouTube Music, and SoundCloud, with optional Queue and History results, keyboard shortcuts, and recent searches.
+- Added isolated checks for the real media tools, history retention, shutdown, keyboard interaction and packaged application.
 
 ### Changed
 
 - Updated yt-dlp to 2026.12.12 and Deno to 2.9.8.
-- Updated FFmpeg and ffprobe to 9.1 on Windows and macOS; switched Linux to maintained GPL builds of the 9.0 release branch (glibc 2.28+ / kernel 4.18+).
-- Updated npm dependencies within their existing compatibility ranges and refreshed the lockfile.
+- Updated FFmpeg and FFprobe to pinned 9.1 builds.
+- Updated Electron to 45.8.3 and refreshed the dependency lock.
+- Made clipboard prefetch opt-in for new profiles and reset. Existing choices are preserved.
+- Preserved retention limits on reset and added a confirmation when lowering limits would remove current history records.
 - Added third-party notices, bundled license texts, npm license generation, and packaged license resources; clarified that the custom non-commercial license covers original Cosmo materials.
 
 ### Fixed
 
-- Refresh cached tools when their pinned download URLs change, and support `--force` for rolling builds or repairs.
+- Verify downloaded tools against pinned digests. Use `--force` to repair a local copy.
+- Reject incomplete fragment transfers and keep export staging on the destination volume. Correct WebM audio selection, container remuxing and clip boundaries.
+- Recover interrupted jobs and protect saved state during writes. Reduce diagnostic exposure of personal data.
 - Preserve provider license and README files when extracting binary archives.
 
 ## v1.1.0

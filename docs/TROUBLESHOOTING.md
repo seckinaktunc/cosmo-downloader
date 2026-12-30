@@ -120,4 +120,4 @@ The non-local packaging commands are CI-oriented and skip some local preparation
 - Per-download logs: visible in the **Logs** tab inside the app
 - Build logs (from source): console output from the relevant local build command
 
-When filing an issue, attach the relevant log and mention your operating system, the app version (visible in Preferences), and the URL you were trying to download.
+When filing an issue, include the app version, operating system and source platform. Review the relevant diagnostic lines before sharing them. Remove private links, credentials, account identifiers, filenames and local paths. Avoid uploading entire logs.
