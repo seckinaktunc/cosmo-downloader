@@ -37,7 +37,6 @@ if (isV2Development) {
     : join(app.getPath('appData'), 'cosmo-downloader-v2-dev');
   app.setPath('userData', profilePath);
   app.setPath('sessionData', profilePath);
-  nativeTheme.themeSource = 'dark';
 }
 
 if (!readStartupHardwareAcceleration()) {
@@ -59,8 +58,17 @@ if (!gotSingleInstanceLock) {
     if (target.isMinimized()) {
       target.restore();
     }
+    if (!target.isVisible()) target.show();
     target.focus();
   });
+}
+
+function getTitleBarOverlay(): Electron.TitleBarOverlay {
+  return {
+    color: '#00000000',
+    symbolColor: isV2Development && !nativeTheme.shouldUseDarkColors ? '#171717' : '#ffffff',
+    height: 64
+  };
 }
 
 function getWindowChromeOptions(): Pick<
@@ -76,11 +84,7 @@ function getWindowChromeOptions(): Pick<
 
   return {
     titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#00000000',
-      symbolColor: '#ffffff',
-      height: 64
-    }
+    titleBarOverlay: getTitleBarOverlay()
   };
 }
 
@@ -100,10 +104,10 @@ function getWindowBackdropOptions(): Pick<
     return { vibrancy: 'under-window', visualEffectState: 'active' };
   }
 
-  return { backgroundColor: '#101218' };
+  return { backgroundColor: nativeTheme.shouldUseDarkColors ? '#101218' : '#ffffff' };
 }
 
-function createWindow(): BrowserWindow {
+function createWindow(startMinimized = false): BrowserWindow {
   const window = new BrowserWindow({
     width: 1180,
     height: 825,
@@ -124,6 +128,16 @@ function createWindow(): BrowserWindow {
     }
   });
 
+  if (isV2Development && process.platform !== 'darwin') {
+    const syncWindowColors = (): void => {
+      window.setTitleBarOverlay(getTitleBarOverlay());
+      const { backgroundColor } = getWindowBackdropOptions();
+      if (backgroundColor) window.setBackgroundColor(backgroundColor);
+    };
+    nativeTheme.on('updated', syncWindowColors);
+    window.once('closed', () => nativeTheme.off('updated', syncWindowColors));
+  }
+
   if (isV2Development && process.platform === 'win32') {
     // Draggable regions receive native caption presses instead of DOM pointer events.
     const WM_NCLBUTTONDOWN = 0x00a1;
@@ -139,7 +153,8 @@ function createWindow(): BrowserWindow {
     attachSmokeTestHandlers(app, window);
   } else {
     window.on('ready-to-show', () => {
-      window.show();
+      if (startMinimized) window.showInactive();
+      else window.show();
     });
   }
 
@@ -168,7 +183,10 @@ function maybeNotifyOfUpdate(settingsService: SettingsService): void {
   const settings = settingsService.get();
   const currentVersion = app.getVersion();
 
-  if (shouldNotifyOfUpdate(currentVersion, settings.lastNotifiedAppVersion)) {
+  if (
+    (!isV2Development || settings.desktopNotifications !== false) &&
+    shouldNotifyOfUpdate(currentVersion, settings.lastNotifiedAppVersion)
+  ) {
     notifyOfUpdate(currentVersion, settings.interfaceLanguage);
   }
 
@@ -235,7 +253,12 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window);
   });
 
-  const services = registerIpcHandlers({ fitWindowToMinimumHeight: isV2Development });
+  const services = registerIpcHandlers({
+    fitWindowToMinimumHeight: isV2Development,
+    enablePreferences: isV2Development,
+    enableHistoryVisibility: isV2Development,
+    enablePlaylists: isV2Development
+  });
 
   if (isSplashPreviewEnabled()) {
     splashWindow = createSplashWindow();
@@ -247,9 +270,11 @@ app.whenReady().then(async () => {
   }
 
   await runStartupUpdateFlow(services.settingsService, services.updateService);
+  await services.engine?.ready;
 
   if (BrowserWindow.getAllWindows().length === 0) {
-    mainWindow = createWindow();
+    mainWindow = createWindow(!!services.desktop && services.settingsService.get().startMinimized);
+    services.desktop?.attach(mainWindow, true);
     mainWindow.once('ready-to-show', () => {
       maybeNotifyOfUpdate(services.settingsService);
     });
@@ -258,6 +283,10 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createWindow();
+      services.desktop?.attach(mainWindow, false);
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
     }
   });
 });
