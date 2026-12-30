@@ -7,6 +7,7 @@ import { useUpdateStore } from '../stores/updateStore';
 import { useVideoStore } from '../stores/videoStore';
 import { useSearchStore } from './searchStore';
 import { loadExportPreferences } from './exportPreferences';
+import { startsPreview } from './logSource';
 
 // Connect the existing services without importing any of the V1 UI components.
 export function useAppServices(): void {
@@ -33,7 +34,16 @@ export function useAppServices(): void {
     subscribeToUpdates();
     subscribeToVideo();
     const stopQueue = useQueueStore.subscribe((state, previous) => {
-      if (state.items !== previous.items) void search.refreshLocal();
+      if (state.items === previous.items) return;
+      void search.refreshLocal();
+      const { metadata, consumedPreviewId } = useVideoStore.getState();
+      const requestId = metadata?.requestId;
+      if (
+        requestId &&
+        requestId !== consumedPreviewId &&
+        state.items.some((item) => item.status === 'active' && startsPreview(item, requestId))
+      )
+        useVideoStore.setState({ consumedPreviewId: requestId });
     });
     const stopHistory = useHistoryStore.subscribe((state, previous) => {
       if (state.entries !== previous.entries) void search.refreshLocal();
