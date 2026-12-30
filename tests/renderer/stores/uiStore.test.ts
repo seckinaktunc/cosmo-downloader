@@ -69,6 +69,91 @@ describe('useUiStore media panel history', () => {
 });
 
 describe('useUiStore per-video export settings', () => {
+  it('uses a default custom preset, preferred codec and generated name in the default folder', () => {
+    useUiStore.setState({
+      exportPreferences: {
+        lastUsed: exportOptions({ outputFormat: 'webm' }),
+        presets: [
+          {
+            id: 'custom',
+            label: 'My format',
+            settings: exportOptions({ outputFormat: 'mkv', resolution: 720 })
+          }
+        ]
+      },
+      lastEditableExportSettings: { ...DEFAULT_EXPORT_SETTINGS, savePath: '/earlier/Custom.mp4' }
+    });
+    useUiStore.getState().initializePreviewExportSettings(
+      {
+        ...metadata('First: take'),
+        uploader: 'Cosmo',
+        uploadDate: '20260915',
+        mediaId: '123',
+        playlistTitle: 'Sample',
+        playlistIndex: 3
+      },
+      {
+        ...settings,
+        defaultDownloadLocation: '/downloads',
+        lastDownloadDirectory: '/last',
+        rememberLastDownloadLocation: false,
+        defaultExportPreset: 'custom',
+        preferredVideoCodec: 'h265',
+        fileNameTemplate:
+          '{playlist} {index} {date} {uploader} - {title} [{id}] {resolution} {format}'
+      }
+    );
+    expect(useUiStore.getState().previewExportSettings).toMatchObject({
+      outputFormat: 'mkv',
+      videoCodec: 'h265',
+      resolution: 720,
+      savePath: '/downloads/Sample 03 2026-09-15 Cosmo - First take [123] 720p mkv.mkv'
+    });
+  });
+
+  it('preserves explicit preset codecs and falls back to last used for deleted presets', () => {
+    useUiStore.setState({
+      exportPreferences: { lastUsed: exportOptions({ outputFormat: 'webm' }), presets: [] }
+    });
+    const options = {
+      ...settings,
+      rememberLastDownloadLocation: true,
+      lastDownloadDirectory: '/last',
+      preferredVideoCodec: 'h265' as const
+    };
+    useUiStore.getState().initializePreviewExportSettings(metadata('Video'), {
+      ...options,
+      defaultExportPreset: 'everyday-video'
+    });
+    expect(useUiStore.getState().previewExportSettings).toMatchObject({
+      videoCodec: 'h264',
+      savePath: '/last/Video.mp4'
+    });
+    useUiStore.getState().initializePreviewExportSettings(metadata('Other'), {
+      ...options,
+      defaultExportPreset: 'deleted'
+    });
+    expect(useUiStore.getState().previewExportSettings).toMatchObject({
+      videoCodec: 'auto',
+      savePath: '/last/Other.webm'
+    });
+  });
+
+  it('resolves the current source before saving a fetch while keeping reusable V2 choices', () => {
+    const lastUsed = exportOptions({ resolution: 4320, frameRate: 119.88 });
+    useUiStore.setState({ exportPreferences: { lastUsed, presets: [] } });
+    const smaller = {
+      ...metadata('Small'),
+      formats: [{ id: 'small', extension: 'mp4', height: 966, fps: 30 }]
+    };
+    useUiStore.getState().initializePreviewExportSettings(smaller, settings);
+    expect(useUiStore.getState().previewExportSettings).toMatchObject({
+      resolution: 966,
+      frameRate: 'auto'
+    });
+    expect(useUiStore.getState().exportPreferences?.lastUsed).toEqual(lastUsed);
+  });
+
   it('keeps reusable V2 choices across sources while resetting the title and trim range', () => {
     const lastUsed = exportOptions({
       outputFormat: 'webm',

@@ -8,6 +8,8 @@ import type {
   VideoCacheSummary
 } from '../../../shared/types';
 import { changeInterfaceLanguage } from '../i18n';
+import { downloadDirectory } from '../../../shared/fileNaming';
+import { useUiStore } from './uiStore';
 
 type SettingsState = {
   settings: AppSettings | null;
@@ -19,12 +21,14 @@ type SettingsState = {
   isLoading: boolean;
   error?: string;
   load: () => Promise<void>;
+  resetPreferences: () => Promise<boolean>;
   update: (update: SettingsUpdate) => Promise<void>;
   refreshCacheSummary: () => Promise<void>;
   clearCache: () => Promise<void>;
   chooseOutputPath: (request: {
     title: string;
     outputFormat: OutputFormat;
+    directoryOnly?: boolean;
     currentPath?: string;
   }) => Promise<string | null>;
 };
@@ -68,7 +72,27 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     });
   },
 
+  resetPreferences: async () => {
+    set({ error: undefined });
+    const result = await window.cosmo.settings.reset();
+    if (!result.ok) {
+      set({ error: result.error.message });
+      return false;
+    }
+    const { settings, exportPreferences } = result.data;
+    useUiStore.setState({ exportPreferences, exportPreferencesError: false });
+    await changeInterfaceLanguage(settings.interfaceLanguage);
+    set({
+      settings,
+      error: undefined,
+      restartRequired: get().initialHardwareAcceleration !== settings.hardwareAcceleration
+    });
+    await get().refreshCacheSummary();
+    return true;
+  },
+
   update: async (update) => {
+    set({ error: undefined });
     const result = await window.cosmo.settings.update(update);
     if (!result.ok) {
       set({ error: result.error.message });
@@ -110,6 +134,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   clearCache: async () => {
+    set({ error: undefined });
     const result = await window.cosmo.video.clearCache();
     if (!result.ok) {
       set({ error: result.error.message });
@@ -119,13 +144,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ cacheSummary: result.data });
   },
 
-  chooseOutputPath: async ({ title, outputFormat, currentPath }) => {
+  chooseOutputPath: async ({ title, outputFormat, currentPath, directoryOnly }) => {
     const settings = get().settings;
     const result = await window.cosmo.settings.chooseOutputPath({
       title,
       outputFormat,
       currentPath,
-      defaultDirectory: settings?.lastDownloadDirectory ?? settings?.defaultDownloadLocation
+      ...(directoryOnly && { directoryOnly }),
+      defaultDirectory: settings ? downloadDirectory(settings) : undefined
     });
 
     if (!result.ok || !result.data) {
@@ -137,7 +163,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       return null;
     }
 
-    await get().update({ lastDownloadDirectory: result.data.directory });
+    if (settings?.rememberLastDownloadLocation !== false)
+      await get().update({ lastDownloadDirectory: result.data.directory });
     return result.data.filePath;
   }
 }));

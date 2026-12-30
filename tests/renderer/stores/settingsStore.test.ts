@@ -4,10 +4,13 @@ import type {
   AppSettings,
   CookieBrowserOption,
   IpcResult,
+  ResetPreferencesResult,
   VideoCacheSummary
 } from '@shared/types';
 import i18next from '@renderer/i18n';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
+import { useUiStore } from '@renderer/stores/uiStore';
+import { exportOptions } from '@shared/exportPreferences';
 
 const baseSettings: AppSettings = {
   hardwareAcceleration: true,
@@ -100,6 +103,40 @@ beforeEach(async () => {
     cacheSummary: null,
     isLoading: false,
     error: undefined
+  });
+});
+
+describe('useSettingsStore reset', () => {
+  it('applies the saved settings and preset library together after reset', async () => {
+    installCosmoMock({ ...baseSettings, hardwareAcceleration: false, interfaceLanguage: 'tr_TR' });
+    await useSettingsStore.getState().load();
+    const exportPreferences = {
+      lastUsed: exportOptions(null),
+      presets: [{ id: 'small', label: 'Small', settings: exportOptions({ resolution: 720 }) }]
+    };
+    window.cosmo.settings.reset = vi.fn(async () =>
+      ok({ settings: baseSettings, exportPreferences })
+    );
+    const before = useUiStore.getState();
+    try {
+      expect(await useSettingsStore.getState().resetPreferences()).toBe(true);
+      expect(i18next.language).toBe('en_US');
+      expect(useSettingsStore.getState().restartRequired).toBe(true);
+      expect(useUiStore.getState().exportPreferences).toEqual(exportPreferences);
+    } finally {
+      useUiStore.setState(before, true);
+    }
+  });
+
+  it('leaves current preferences in place if reset fails', async () => {
+    installCosmoMock({ ...baseSettings, interfaceLanguage: 'tr_TR' });
+    await useSettingsStore.getState().load();
+    window.cosmo.settings.reset = vi.fn(async () =>
+      fail<ResetPreferencesResult>('Unable to reset preferences.')
+    );
+    expect(await useSettingsStore.getState().resetPreferences()).toBe(false);
+    expect(useSettingsStore.getState().error).toBe('Unable to reset preferences.');
+    expect(i18next.language).toBe('tr_TR');
   });
 });
 

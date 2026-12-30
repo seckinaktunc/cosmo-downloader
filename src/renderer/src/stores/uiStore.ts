@@ -1,6 +1,10 @@
 import { create } from 'zustand';
 import { DEFAULT_EXPORT_SETTINGS } from '../../../shared/defaults';
+import { formatFileName, downloadDirectory } from '../../../shared/fileNaming';
+import { audioPresets, videoPresets } from '../../../shared/exportPresets';
+import { coerceExportSettingsForFormat } from '../../../shared/exportCompatibility';
 import type { ExportPreferences } from '../../../shared/exportPreferences';
+import { resolveVideoSelection } from '../../../shared/sourceFormats';
 import type { AppSettings, ExportSettings, VideoMetadata } from '../../../shared/types';
 import { buildOutputPath, getOutputDirectory } from '../lib/outputPath';
 
@@ -48,18 +52,42 @@ function normalizePanel(panel: Panel): MediaPanel {
 function createPreviewExportSettings(
   baseSettings: ExportSettings,
   metadata: VideoMetadata,
-  settings: AppSettings
+  settings: AppSettings,
+  preferences?: ExportPreferences
 ): ExportSettings {
-  const saveDirectory =
-    getOutputDirectory(baseSettings.savePath) ??
-    settings.lastDownloadDirectory ??
-    settings.defaultDownloadLocation;
+  const directory =
+    settings.rememberLastDownloadLocation !== undefined && preferences
+      ? downloadDirectory(settings)
+      : (getOutputDirectory(baseSettings.savePath) ?? downloadDirectory(settings));
+  const preset =
+    preferences &&
+    [...videoPresets, ...audioPresets, ...preferences.presets].find(
+      (p) => p.id === settings.defaultExportPreset
+    );
+  const next = { ...baseSettings, ...(preset?.settings ?? preferences?.lastUsed) };
+  if (
+    preferences &&
+    next.videoCodec === 'auto' &&
+    settings.preferredVideoCodec &&
+    settings.preferredVideoCodec !== 'auto'
+  ) {
+    next.videoCodec = coerceExportSettingsForFormat({
+      ...next,
+      videoCodec: settings.preferredVideoCodec
+    }).videoCodec;
+  }
+  if (preferences && metadata.formats?.length)
+    Object.assign(next, resolveVideoSelection(metadata, next));
 
   return {
-    ...baseSettings,
+    ...next,
     trimStartSeconds: 0,
     trimEndSeconds: metadata.duration != null ? Math.floor(metadata.duration) : undefined,
-    savePath: buildOutputPath(saveDirectory, metadata.title, baseSettings.outputFormat)
+    savePath: buildOutputPath(
+      directory,
+      formatFileName(settings.fileNameTemplate ?? '{title}', metadata, next),
+      next.outputFormat
+    )
   };
 }
 
@@ -102,9 +130,10 @@ export const useUiStore = create<UiState>((set) => ({
     set((state) => ({
       activeExportTarget: { type: 'preview' },
       previewExportSettings: createPreviewExportSettings(
-        { ...state.lastEditableExportSettings, ...state.exportPreferences?.lastUsed },
+        state.lastEditableExportSettings,
         metadata,
-        settings
+        settings,
+        state.exportPreferences
       )
     })),
   clearPreviewExportTarget: () =>
