@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { transferStage } from '@renderer/lib/downloadProgress';
 import { formatBytes, formatTransferDetail } from '@renderer/lib/formatters';
 import { cn, getSourceUrl } from '@renderer/lib/utils';
 import { estimateFileSize, mediaTimestamp } from '@renderer/lib/mediaDetails';
@@ -115,7 +116,10 @@ export function MediaCard({
     : item.status === 'fetch_failed'
       ? t('metadata.fetchAttemptedAt')
       : t('metadata.fetchedAt');
-  const transfer = !progressFooter && formatTransferDetail(progress);
+  const transfer =
+    !progressFooter &&
+    (formatTransferDetail(progress) ||
+      (progress?.stage === 'downloading' && t(`download.${transferStage(progress)}`)));
 
   return (
     <>

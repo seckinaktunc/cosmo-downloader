@@ -40,6 +40,48 @@ describe('active download summary', () => {
     vi.mocked(useActiveTransfers).mockReturnValue([]);
   });
 
+  it.each([false, true])(
+    'labels the initial wait without changing the controls (compact=%s)',
+    (compact) => {
+      const waiting = transfer('direct', { percentage: 0, downloadedBytes: 0 });
+      waiting.title = '';
+      vi.mocked(useActiveTransfers).mockReturnValue([waiting]);
+      const button = renderToStaticMarkup(<DownloadButton compact={compact} />);
+      expect(button).toContain('>Preparing...<');
+      expect(button).toContain('aria-description="Preparing... 0% — MB/s · --:-- left"');
+      expect(button).toContain('aria-label="Cancel download"');
+      expect(renderToStaticMarkup(<DownloadProgressBar />)).toContain('aria-label="Preparing..."');
+      expect(renderToStaticMarkup(<TransferCard transfer={waiting} compact={compact} />)).toContain(
+        'Preparing...'
+      );
+      vi.mocked(useActiveTransfers).mockReturnValue([first]);
+      expect(renderToStaticMarkup(<DownloadButton compact={compact} />)).toContain('>Downloading<');
+    }
+  );
+
+  it('waits for the first active transfer and keeps individual stages independent', () => {
+    const waiting = transfer('queued', {
+      percentage: 0,
+      totalBytes: 300,
+      speed: 'Unknown',
+      eta: '--:--'
+    });
+    expect(summarizeTransfers([waiting, { id: 'new', title: 'New' }]).stage).toBe('preparing');
+    expect(summarizeTransfers([waiting, first]).stage).toBe('downloading');
+    expect(
+      summarizeTransfers([transfer('processing', { stage: 'processing', percentage: 0 })]).stage
+    ).toBe('processing');
+  });
+
+  it.each([{ downloadedBytes: 1 }, { percentage: 0.01 }, { speed: '1 KiB/s' }, { eta: '00:30' }])(
+    'leaves preparation on the first transfer signal %o',
+    (reading) => {
+      expect(summarizeTransfers([transfer('active', { percentage: 0, ...reading })]).stage).toBe(
+        'downloading'
+      );
+    }
+  );
+
   it('weights the active percentages by file size and adds speeds across different units', () => {
     expect(summarizeTransfers([first, second])).toEqual({
       stage: 'downloading',

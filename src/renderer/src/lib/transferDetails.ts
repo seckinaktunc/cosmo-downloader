@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next';
-import type { DownloadStage } from '@shared/types';
+import type { TransferStage } from './downloadProgress';
 
 export function transferDetails(
-  stage: DownloadStage,
+  stage: TransferStage,
   speed: string | undefined,
   eta: string | undefined,
   t: TFunction

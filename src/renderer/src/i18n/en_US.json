@@ -54,6 +54,7 @@
     "validating": "Validating",
     "fetching_metadata": "Fetching metadata",
     "ready": "Ready",
+    "preparing": "Preparing...",
     "downloading": "Downloading",
     "processing": "Processing",
     "completed": "Completed",

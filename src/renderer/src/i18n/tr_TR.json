@@ -54,6 +54,7 @@
     "validating": "Doğrulanıyor",
     "fetching_metadata": "Meta veriler alınıyor",
     "ready": "Hazır",
+    "preparing": "Hazırlanıyor...",
     "downloading": "İndiriliyor",
     "processing": "İşleniyor",
     "completed": "Tamamlandı",

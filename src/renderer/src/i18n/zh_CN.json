@@ -54,6 +54,7 @@
     "validating": "正在验证",
     "fetching_metadata": "正在获取元数据",
     "ready": "就绪",
+    "preparing": "正在准备...",
     "downloading": "正在下载",
     "processing": "正在处理",
     "completed": "已完成",

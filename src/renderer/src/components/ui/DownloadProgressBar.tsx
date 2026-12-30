@@ -3,7 +3,11 @@ import { formatPercent } from '@renderer/lib/formatters';
 import { cn } from '@renderer/lib/utils';
 import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
-import { summarizeTransfers, type ActiveTransfer } from '@renderer/lib/downloadProgress';
+import {
+  summarizeTransfers,
+  transferStage,
+  type ActiveTransfer
+} from '@renderer/lib/downloadProgress';
 import { transferDetails } from '@renderer/lib/transferDetails';
 import { useActiveTransfers } from '@renderer/hooks/useActiveTransfers';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from './HoverCard';
@@ -66,7 +70,7 @@ export function DownloadProgressBar(): React.JSX.Element {
       {transfers.length === 0 && <Progress value={0} aria-label={t('download.idle')} />}
       {transfers.map((transfer) => {
         const { id, title, progress } = transfer;
-        const label = title || t('download.downloading');
+        const label = title || t(`download.${transferStage(progress)}`);
         const bar = <Progress key={id} aria-label={label} value={progress?.percentage} shimmer />;
         if (transfers.length === 1) return bar;
         return (

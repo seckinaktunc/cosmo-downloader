@@ -61,10 +61,6 @@ export function formatTransferDetail(progress: DownloadProgress | null | undefin
     return progress.message;
   }
 
-  if (progress.stage === 'downloading') {
-    return 'Preparing';
-  }
-
   if (progress.stage === 'processing') {
     return 'Processing media';
   }

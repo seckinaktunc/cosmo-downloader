@@ -29,8 +29,26 @@ export function formatRate(bytes: number): string {
   return bytes.toFixed(index === 0 ? 0 : 1) + ' ' + units[index];
 }
 
+export type TransferStage = 'preparing' | 'downloading' | 'processing';
+
+// The engine marks a job active before yt-dlp reports its first transfer.
+// Even a few bytes count when the displayed percentage still rounds to 0%.
+export function transferStage(progress?: DownloadProgress): TransferStage {
+  if (progress?.stage === 'processing') return 'processing';
+  if (!progress) return 'preparing';
+  if (
+    progress.stage === 'downloading' &&
+    (progress.percentage ?? 0) <= 0 &&
+    (progress.downloadedBytes ?? 0) <= 0 &&
+    (bytesPerSecond(progress.speed) ?? 0) <= 0 &&
+    (!progress.eta || parseTimecode(progress.eta) == null)
+  )
+    return 'preparing';
+  return 'downloading';
+}
+
 export function summarizeTransfers(transfers: ActiveTransfer[]): {
-  stage: 'downloading' | 'processing';
+  stage: TransferStage;
   percentage?: number;
   speed?: string;
   eta?: string;
@@ -44,15 +62,18 @@ export function summarizeTransfers(transfers: ActiveTransfer[]): {
   let knownTimes = true;
   let knownPercent = false;
   let processing = true;
+  let preparing = true;
   for (const transfer of transfers) {
     const { progress } = transfer;
+    const stage = transferStage(progress);
+    if (stage !== 'preparing') preparing = false;
     const batch = transfers.length > 1 ? transfer.batch : undefined;
     const size = batch?.weight ?? progress?.totalBytes;
     const value = batch?.percentage ?? progress?.percentage;
     const time = progress?.eta ? parseTimecode(progress.eta) : null;
     if (time == null) knownTimes = false;
     else longest = Math.max(longest, time);
-    if (progress?.stage !== 'processing') {
+    if (stage !== 'processing') {
       processing = false;
       speed += bytesPerSecond(progress?.speed) ?? 0;
     }
@@ -68,7 +89,7 @@ export function summarizeTransfers(transfers: ActiveTransfer[]): {
 
   // Use one equal share per item if any transfer has an unknown size.
   return {
-    stage: processing ? 'processing' : 'downloading',
+    stage: processing ? 'processing' : preparing ? 'preparing' : 'downloading',
     percentage: knownPercent
       ? knownSizes
         ? weightedPercent / bytes
