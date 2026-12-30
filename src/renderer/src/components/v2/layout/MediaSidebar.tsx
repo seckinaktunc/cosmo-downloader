@@ -57,7 +57,7 @@ function MediaTabs({ hiddenByOverview }: { hiddenByOverview: boolean }): React.J
       className="@container size-full gap-0 overflow-hidden rounded-lg border bg-background/50 inert:border-transparent inert:bg-transparent motion-safe:transition-colors"
     >
       <TabsList className="grid grid-cols-2 inert:opacity-0 motion-safe:transition-opacity">
-        {(['history', 'queue'] as const).map((tab) => {
+        {(['queue', 'history'] as const).map((tab) => {
           const count = tab === 'history' ? historyCount : queueCount;
           return (
             <TabsTrigger
@@ -73,7 +73,7 @@ function MediaTabs({ hiddenByOverview }: { hiddenByOverview: boolean }): React.J
               <span className="truncate">{t(`${tab}.title`)}</span>
               {count > 0 && (
                 <Badge
-                  label={String(count)}
+                  label={count > 99 ? '99+' : String(count)}
                   variant="outline"
                   className="rounded-full bg-foreground/5 px-1.5 text-[11px] text-inherit tabular-nums"
                 />
@@ -82,11 +82,11 @@ function MediaTabs({ hiddenByOverview }: { hiddenByOverview: boolean }): React.J
           );
         })}
       </TabsList>
-      <TabsContent value="history" className="min-h-0">
-        <History />
-      </TabsContent>
       <TabsContent value="queue" className="min-h-0">
         <Queue />
+      </TabsContent>
+      <TabsContent value="history" className="min-h-0">
+        <History />
       </TabsContent>
     </Tabs>
   );
