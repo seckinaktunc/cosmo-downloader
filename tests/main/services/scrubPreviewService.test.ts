@@ -5,15 +5,6 @@ import { ScrubPreviewService } from '@main/services/scrubPreviewService';
 
 const fetchMock = vi.hoisted(() => vi.fn());
 
-type MockImageResponse = {
-  ok: true;
-  status: number;
-  headers: {
-    get: (name: string) => string | null;
-  };
-  arrayBuffer: () => Promise<ArrayBuffer>;
-};
-
 vi.mock('electron', () => ({
   net: {
     fetch: fetchMock
@@ -28,15 +19,12 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve };
 }
 
-function createImageResponse(content: string): MockImageResponse {
-  return {
-    ok: true,
-    status: 200,
-    headers: {
-      get: (name: string) => (name === 'content-type' ? 'image/png' : null)
-    },
-    arrayBuffer: async () => Uint8Array.from(Buffer.from(content, 'utf8')).buffer
-  };
+function createImageResponse(): Response {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+    'base64'
+  );
+  return new Response(png, { headers: { 'content-type': 'image/png' } });
 }
 
 function createRequest(url: string): FetchScrubPreviewFragmentRequest {
@@ -62,7 +50,7 @@ describe('ScrubPreviewService', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    response.resolve(createImageResponse('frame-a'));
+    response.resolve(createImageResponse());
     const [first, second] = await Promise.all([firstPromise, secondPromise]);
 
     expect(first).toEqual(second);
@@ -89,19 +77,19 @@ describe('ScrubPreviewService', () => {
     const budget = new CacheBudgetCoordinator(1_000_000);
     const service = new ScrubPreviewService(budget);
 
-    fetchMock.mockResolvedValueOnce(createImageResponse('frame-one'));
+    fetchMock.mockResolvedValueOnce(createImageResponse());
     await service.fetchScrubPreviewFragment(createRequest('https://example.com/one.png'));
     const firstSize = service.getRetainedSizeBytes();
 
     budget.setLimitBytes(firstSize);
 
-    fetchMock.mockResolvedValueOnce(createImageResponse('frame-two'));
+    fetchMock.mockResolvedValueOnce(createImageResponse());
     await service.fetchScrubPreviewFragment(createRequest('https://example.com/two.png'));
 
     expect(service.hasClearableEntries()).toBe(true);
     expect(service.getRetainedSizeBytes()).toBeLessThanOrEqual(firstSize);
 
-    fetchMock.mockResolvedValueOnce(createImageResponse('frame-one'));
+    fetchMock.mockResolvedValueOnce(createImageResponse());
     await service.fetchScrubPreviewFragment(createRequest('https://example.com/one.png'));
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -110,7 +98,7 @@ describe('ScrubPreviewService', () => {
   it('clears completed entries without cancelling in-flight requests', async () => {
     const response = deferred<ReturnType<typeof createImageResponse>>();
     fetchMock
-      .mockResolvedValueOnce(createImageResponse('frame-one'))
+      .mockResolvedValueOnce(createImageResponse())
       .mockImplementationOnce(() => response.promise);
     const service = new ScrubPreviewService();
 
@@ -123,7 +111,7 @@ describe('ScrubPreviewService', () => {
 
     expect(service.hasClearableEntries()).toBe(false);
 
-    response.resolve(createImageResponse('frame-two'));
+    response.resolve(createImageResponse());
     const inflightResult = await inflightPromise;
 
     expect(inflightResult.ok).toBe(true);

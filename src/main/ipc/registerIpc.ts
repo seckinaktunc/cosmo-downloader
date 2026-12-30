@@ -86,8 +86,7 @@ export type RegisteredServices = {
 export function registerIpcHandlers({
   fitWindowToMinimumHeight = false,
   enablePreferences = false,
-  enableHistoryVisibility = false,
-  enablePlaylists = false
+  enableHistoryVisibility = false
 } = {}): RegisteredServices {
   const compactWindows = new WeakMap<BrowserWindow, CompactWindowController>();
   const settingsService = new SettingsService();
@@ -103,7 +102,7 @@ export function registerIpcHandlers({
   const binaryService = new BinaryService();
   const engine = enablePreferences ? new EngineUpdateService(binaryService) : undefined;
   const logsDirectory = join(app.getPath('userData'), 'logs');
-  const metadataService = new VideoMetadataService(binaryService, logsDirectory, enablePlaylists);
+  const metadataService = new VideoMetadataService(binaryService, logsDirectory);
   const metadataCoordinator = new VideoMetadataCoordinator(
     metadataService,
     () => settingsService.get(),
@@ -339,10 +338,10 @@ export function registerIpcHandlers({
     }
   );
 
-  ipcMain.handle(IPC_CHANNELS.clipboard.readText, () => ok(clipboard.readText()));
+  ipcMain.handle(IPC_CHANNELS.clipboard.readText, async () => ok(await clipboard.readText()));
 
-  ipcMain.handle(IPC_CHANNELS.clipboard.writeText, (_event, text: string) => {
-    clipboard.writeText(text);
+  ipcMain.handle(IPC_CHANNELS.clipboard.writeText, async (_event, text: string) => {
+    await clipboard.writeText(text);
     return ok(null);
   });
 
@@ -561,8 +560,8 @@ export function registerIpcHandlers({
       : fail('NOT_FOUND', 'Downloaded file was not found.');
   });
 
-  ipcMain.handle(IPC_CHANNELS.history.copySource, (_event, request: HistoryItemRequest) => {
-    return historyService.copySource(request.entryId)
+  ipcMain.handle(IPC_CHANNELS.history.copySource, async (_event, request: HistoryItemRequest) => {
+    return (await historyService.copySource(request.entryId))
       ? ok(null)
       : fail('NOT_FOUND', 'Source URL was not found.');
   });

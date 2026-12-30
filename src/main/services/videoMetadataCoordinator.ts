@@ -1,3 +1,4 @@
+import { withCookieConsent } from './cookieConsent';
 import { app, clipboard, webContents } from 'electron';
 import { randomUUID } from 'crypto';
 import { existsSync, rmSync, statSync } from 'fs';
@@ -129,12 +130,16 @@ function toLifecycleState(result: IpcResult<VideoMetadata>): MetadataFetchLifecy
 export class VideoMetadataCoordinator {
   private readonly cache = new Map<string, CacheEntry>();
   private readonly visibleRequestToOperation = new Map<string, string>();
+  // Cache eviction can request cancellation before the child and log writer close.
+  // Keep the operation here until its promise settles so shutdown still joins it.
   private readonly operations = new Map<string, SharedFetchOperation>();
+  private disposed = false;
   private clipboardPollTimer: NodeJS.Timeout | null = null;
   private clipboardDebounceTimer: NodeJS.Timeout | null = null;
   private lastClipboardText?: string;
   private pendingClipboardUrl: string | null = null;
   private activeHiddenOperationId: string | null = null;
+  private playlistPreview?: { requestId: string; browser: AppSettings['cookiesBrowser'] };
 
   constructor(
     private readonly metadataService: VideoMetadataService,
@@ -147,29 +152,37 @@ export class VideoMetadataCoordinator {
   ) {}
 
   startClipboardWatcher(): void {
-    if (this.clipboardPollTimer) {
+    if (this.disposed || this.clipboardPollTimer) {
       return;
     }
 
-    const readClipboard = (): string | undefined => {
-      const settings = this.getSettings();
-      return settings.clipboardPrefetchEnabled || (this.onCopiedLink && settings.autoPasteLinks)
-        ? clipboard.readText()
-        : undefined;
-    };
-    this.lastClipboardText = readClipboard();
-    this.clipboardPollTimer = setInterval(() => {
-      const currentClipboardText = readClipboard();
-      const previous = this.lastClipboardText;
-      this.lastClipboardText = currentClipboardText;
+    let reading = false;
+    const poll = async (): Promise<void> => {
+      if (reading || this.disposed) return;
+      const preferences = this.getSettings();
       if (
-        previous === undefined ||
-        currentClipboardText === undefined ||
-        currentClipboardText === previous
-      )
+        !preferences.clipboardPrefetchEnabled &&
+        !(this.onCopiedLink && preferences.autoPasteLinks)
+      ) {
+        this.lastClipboardText = undefined;
         return;
-      this.onClipboardTextChanged(currentClipboardText);
-    }, this.clipboardPollMs);
+      }
+      reading = true;
+      try {
+        const value = await clipboard.readText();
+        if (this.disposed) return;
+        const previous = this.lastClipboardText;
+        this.lastClipboardText = value;
+        if (previous !== undefined && previous !== value) this.onClipboardTextChanged(value);
+      } catch {
+        // The OS may temporarily deny clipboard access. Start fresh on recovery.
+        this.lastClipboardText = undefined;
+      } finally {
+        reading = false;
+      }
+    };
+    void poll();
+    this.clipboardPollTimer = setInterval(() => void poll(), this.clipboardPollMs);
   }
 
   cancel(requestId: string): void {
@@ -196,8 +209,21 @@ export class VideoMetadataCoordinator {
     }
   }
 
+  playlistBrowser(requestId: string): AppSettings['cookiesBrowser'] | undefined {
+    if (this.playlistPreview?.requestId === requestId) return this.playlistPreview.browser;
+    return undefined;
+  }
+
   async fetch(request: FetchMetadataRequest): Promise<FetchMetadataResponse> {
-    const prepared = this.prepareUrl(request.url, request.settings);
+    if (this.disposed) {
+      return {
+        requestId: request.requestId,
+        source: 'fresh',
+        result: { ok: false, error: { code: 'CANCELLED', message: 'Application is closing.' } }
+      };
+    }
+    const settings = withCookieConsent(request.settings, this.getSettings());
+    const prepared = this.prepareUrl(request.url, settings);
     if (!prepared.ok) {
       return {
         requestId: request.requestId,
@@ -212,7 +238,7 @@ export class VideoMetadataCoordinator {
     const response = await this.fetchPrepared(
       request.requestId,
       prepared.normalizedUrl,
-      request.settings,
+      settings,
       prepared.cacheKey,
       prepared.localFailure,
       Boolean(request.forceRefresh)
@@ -226,6 +252,14 @@ export class VideoMetadataCoordinator {
           ok: false,
           error: { code: 'UNSUPPORTED_URL', message: 'Nested playlists are not supported.' }
         }
+      };
+    }
+    // A live playlist can be queued even with history disabled. Remember only
+    // the consent used by its visible request, including on a cache hit.
+    if (response.result.ok && response.result.data.playlist) {
+      this.playlistPreview = {
+        requestId: response.result.data.requestId,
+        browser: settings.cookiesBrowser
       };
     }
     return response;
@@ -244,6 +278,13 @@ export class VideoMetadataCoordinator {
     }
 
     return false;
+  }
+
+  getHiddenOperationSize(): number {
+    const active = this.activeHiddenOperationId
+      ? this.operations.get(this.activeHiddenOperationId)
+      : undefined;
+    return active?.hiddenOwner && !active.visibleAdopted ? getFileSize(active.logPath) : 0;
   }
 
   getClearableCacheSizeBytes(): number {
@@ -278,7 +319,6 @@ export class VideoMetadataCoordinator {
             removeFile(entry.operation.logPath);
           }
           this.cache.delete(cacheKey);
-          this.operations.delete(entry.operation.id);
           if (this.activeHiddenOperationId === entry.operation.id) {
             this.activeHiddenOperationId = null;
           }
@@ -290,7 +330,10 @@ export class VideoMetadataCoordinator {
     }
   }
 
-  dispose(): void {
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    const pending = Array.from(this.operations.values(), (operation) => operation.promise);
+    for (const operation of this.operations.values()) this.metadataService.cancel(operation.id);
     if (this.clipboardPollTimer) {
       clearInterval(this.clipboardPollTimer);
       this.clipboardPollTimer = null;
@@ -304,7 +347,6 @@ export class VideoMetadataCoordinator {
     for (const [cacheKey, entry] of Array.from(this.cache.entries())) {
       if (entry.state === 'inflight') {
         if (entry.operation.hiddenOwner && !entry.operation.visibleAdopted) {
-          this.metadataService.cancel(entry.operation.id);
           if (entry.operation.logOwnedByCache) {
             removeFile(entry.operation.logPath);
           }
@@ -316,10 +358,10 @@ export class VideoMetadataCoordinator {
       this.deleteSettledCacheEntry(cacheKey, entry);
     }
 
-    this.operations.clear();
     this.visibleRequestToOperation.clear();
     this.pendingClipboardUrl = null;
     this.activeHiddenOperationId = null;
+    await Promise.allSettled(pending);
   }
 
   private prepareUrl(inputUrl: string, settings: AppSettings): PreparedUrl {
@@ -338,16 +380,14 @@ export class VideoMetadataCoordinator {
     const cacheKey = createCacheKey(normalizedUrl, settings);
     const kind = classifyVideoUrl(normalizedUrl);
 
-    if ((kind === 'playlist' && !this.metadataService.enablePlaylists) || kind === 'channel') {
+    if (kind === 'channel') {
       return {
         ok: true,
         normalizedUrl,
         cacheKey,
         localFailure: {
           code: 'UNSUPPORTED_URL',
-          message: this.metadataService.enablePlaylists
-            ? 'Channel links are not supported.'
-            : 'Only single-video links are supported in this version.'
+          message: 'Channel links are not supported.'
         }
       };
     }
@@ -377,7 +417,6 @@ export class VideoMetadataCoordinator {
             removeFile(existing.operation.logPath);
           }
           this.cache.delete(cacheKey);
-          this.operations.delete(existing.operation.id);
         } else {
           return this.attachToOperation(requestId, existing.operation);
         }
@@ -498,7 +537,6 @@ export class VideoMetadataCoordinator {
     operation.promise = this.metadataService
       .fetch(operationId, normalizedUrl, settings)
       .then((result) => {
-        this.operations.delete(operationId);
         if (this.activeHiddenOperationId === operationId) {
           this.activeHiddenOperationId = null;
         }
@@ -521,7 +559,13 @@ export class VideoMetadataCoordinator {
           }
         }
 
-        if (!result.ok && result.error.code === 'CANCELLED') {
+        const owner = this.cache.get(cacheKey);
+        if (
+          this.disposed ||
+          owner?.state !== 'inflight' ||
+          owner.operation !== operation ||
+          (!result.ok && result.error.code === 'CANCELLED')
+        ) {
           if (operation.logOwnedByCache) {
             removeFile(operation.logPath);
           }
@@ -544,6 +588,9 @@ export class VideoMetadataCoordinator {
         this.cache.set(cacheKey, settledEntry);
         this.registerSettledCacheEntry(cacheKey, settledEntry);
         return result;
+      })
+      .finally(() => {
+        if (this.operations.get(operationId) === operation) this.operations.delete(operationId);
       });
 
     return operation;
@@ -551,7 +598,9 @@ export class VideoMetadataCoordinator {
 
   private onClipboardTextChanged(text: string): void {
     const settings = this.getSettings();
-    const candidateUrl = extractFirstValidUrlFromText(text);
+    // Automatic actions may issue a network request. Never expand bare words
+    // or filenames to web addresses without an explicit user paste.
+    const candidateUrl = extractFirstValidUrlFromText(text, true);
     if (settings.autoPasteLinks && candidateUrl) this.onCopiedLink?.(candidateUrl);
     if (!settings.clipboardPrefetchEnabled) {
       if (this.clipboardDebounceTimer) {
@@ -612,7 +661,6 @@ export class VideoMetadataCoordinator {
         if (activeHiddenOperation.logOwnedByCache) {
           removeFile(activeHiddenOperation.logPath);
         }
-        this.operations.delete(activeHiddenOperation.id);
         this.cache.delete(activeHiddenOperation.cacheKey);
         this.activeHiddenOperationId = null;
       } else {

@@ -1,60 +1,27 @@
-import { app, clipboard, dialog, nativeImage, net, shell, type NativeImage } from 'electron';
-import { writeFileSync } from 'fs';
-import { extname } from 'path';
+import {
+  app,
+  clipboard,
+  ClipboardItem,
+  dialog,
+  nativeImage,
+  shell,
+  type NativeImage
+} from 'electron';
+import { writeFile } from 'node:fs/promises';
+import { fetchRemoteImage, validateRemoteImageUrl, type RemoteImage } from './remoteImage';
 import type { IpcResult, ThumbnailRequest } from '../../shared/types';
 import { createUniquePath } from './filename';
 import { fail, ok } from '../utils/ipcResult';
 
-function validateRemoteImageUrl(value: string): URL | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null;
-  } catch {
-    return null;
-  }
-}
-
-function extensionFromContentType(contentType: string | null): string | undefined {
-  const normalized = contentType?.split(';')[0]?.trim().toLowerCase();
-  if (normalized === 'image/jpeg' || normalized === 'image/jpg') return 'jpg';
-  if (normalized === 'image/png') return 'png';
-  if (normalized === 'image/webp') return 'webp';
-  if (normalized === 'image/gif') return 'gif';
-  return undefined;
-}
-
-function extensionFromUrl(url: URL): string | undefined {
-  const extension = extname(url.pathname).replace(/^\./, '').toLowerCase();
-  return ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(extension) ? extension : undefined;
-}
-
-async function fetchThumbnail(request: ThumbnailRequest): Promise<
-  | {
-      buffer: Buffer;
-      extension: string;
-    }
-  | IpcResult<never>
-> {
+async function fetchThumbnail(
+  request: ThumbnailRequest,
+  timeoutMs?: number
+): Promise<RemoteImage | IpcResult<never>> {
   const url = validateRemoteImageUrl(request.url);
   if (!url) {
     return fail('VALIDATION_ERROR', 'Thumbnail URL must be HTTP or HTTPS.');
   }
-
-  const response = await net.fetch(url.toString());
-  if (!response.ok) {
-    return fail('PROCESS_FAILED', `Thumbnail request failed with status ${response.status}.`);
-  }
-
-  const arrayBuffer = await response.arrayBuffer();
-  const extension =
-    extensionFromContentType(response.headers.get('content-type')) ??
-    extensionFromUrl(url) ??
-    'png';
-
-  return {
-    buffer: Buffer.from(arrayBuffer),
-    extension
-  };
+  return fetchRemoteImage(url, undefined, timeoutMs);
 }
 
 export async function downloadThumbnail(
@@ -81,7 +48,7 @@ export async function downloadThumbnail(
       return ok(null);
     }
 
-    writeFileSync(result.filePath, fetched.buffer);
+    await writeFile(result.filePath, fetched.buffer);
     return ok(result.filePath);
   } catch (error) {
     return fail('PROCESS_FAILED', error instanceof Error ? error.message : String(error));
@@ -100,7 +67,8 @@ export async function copyThumbnailImage(request: ThumbnailRequest): Promise<Ipc
       return fail('PROCESS_FAILED', 'Thumbnail image could not be decoded.');
     }
 
-    clipboard.writeImage(image);
+    const png = new Blob([Uint8Array.from(image.toPNG())], { type: 'image/png' });
+    await clipboard.write([new ClipboardItem({ 'image/png': png })]);
     return ok(null);
   } catch (error) {
     return fail('PROCESS_FAILED', error instanceof Error ? error.message : String(error));
@@ -113,7 +81,7 @@ export async function fetchThumbnailImage(url: string | undefined): Promise<Nati
   }
 
   try {
-    const fetched = await fetchThumbnail({ url });
+    const fetched = await fetchThumbnail({ url }, 2_500);
     if ('ok' in fetched) {
       return null;
     }

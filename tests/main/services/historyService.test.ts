@@ -166,6 +166,25 @@ describe('HistoryService', () => {
     expect(service.get()).toEqual([recent, active]);
   });
 
+  it('restores a retryable history row if preflight cannot be persisted', async () => {
+    const { service } = createHistoryService();
+    const prior = service.recordFetch({
+      metadata: metadata('recover'),
+      exportSettings,
+      settings,
+      status: 'fetched',
+      logPath: 'fetch.log'
+    });
+    const original = { ...prior };
+    await service.dispose();
+    vi.spyOn(service['persistence'], 'flushNow').mockRejectedValueOnce(Error('disk full'));
+    const downloader = { isActive: vi.fn(() => false), start: vi.fn() };
+    expect(await service.startDownload({} as never, downloader, prior.id)).toMatchObject({
+      ok: false
+    });
+    expect(downloader.start).not.toHaveBeenCalled();
+    expect(service.find(prior.id)).toMatchObject(original);
+  });
   it('preserves a playlist in history when a child starts and after reloading', async () => {
     const { service, filePath } = createHistoryService();
     const playlist = { entries: [{ id: '1', url: 'https://example.com/child', title: 'One' }] };
@@ -193,7 +212,9 @@ describe('HistoryService', () => {
       status: 'fetched',
       metadata: { playlist }
     });
-    expect(reloaded.find(child.id)?.status).toBe('started');
+    expect(reloaded.find(child.id)?.status).toBe('cancelled');
+    await reloaded.dispose();
+    expect(new HistoryService(filePath).find(child.id)?.status).toBe('cancelled');
   });
 
   it('looks up the on-disk size of a completed download by history ID', async () => {
@@ -491,7 +512,7 @@ describe('HistoryService', () => {
     expect(downloadService.start).not.toHaveBeenCalled();
   });
 
-  it('trims the oldest entries when the limit is exceeded', () => {
+  it('trims the oldest entries after live transfers settle when the limit is exceeded', async () => {
     const historyLimitItems = 2;
     const { service } = createHistoryService(() => historyLimitItems);
 
@@ -499,6 +520,8 @@ describe('HistoryService', () => {
     const two = service.addStarted(queueItem('two'));
     const three = service.addStarted(queueItem('three'));
 
+    expect(service.get()).toHaveLength(3);
+    await service.update(one.id, 'completed', {});
     expect(service.get().map((entry) => entry.id)).toEqual([three.id, two.id]);
     expect(service.get().some((entry) => entry.id === one.id)).toBe(false);
   });
@@ -511,6 +534,7 @@ describe('HistoryService', () => {
     service.addStarted(queueItem('two'));
     const three = service.addStarted(queueItem('three'));
 
+    for (const row of service.get()) await service.update(row.id, 'completed', {});
     historyLimitItems = 1;
     expect(service.enforceLimit()).toBe(true);
     expect(service.get().map((entry) => entry.id)).toEqual([three.id]);

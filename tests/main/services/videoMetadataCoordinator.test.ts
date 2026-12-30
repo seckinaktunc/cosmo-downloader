@@ -97,6 +97,32 @@ afterEach(() => {
 });
 
 describe('VideoMetadataCoordinator', () => {
+  it('does not send copied filenames or bare domains to a provider even when opted in', async () => {
+    const fetch = vi.fn(),
+      onLink = vi.fn();
+    const coordinator = new VideoMetadataCoordinator(
+      { fetch } as unknown as VideoMetadataService,
+      () => ({ ...settings, autoPasteLinks: true }),
+      createTempDirectory(),
+      500,
+      600,
+      undefined,
+      onLink
+    );
+    coordinator.startClipboardWatcher();
+    for (const text of [
+      'report.example',
+      'read report.pdf today',
+      'person@example.com',
+      'example.com/watch?v=1'
+    ]) {
+      clipboardText = text;
+      await vi.advanceTimersByTimeAsync(1500);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(onLink).not.toHaveBeenCalled();
+    await coordinator.dispose();
+  });
   it('sends new copied links independently of prefetch without replaying stale clipboard contents', async () => {
     const preferences = { ...settings, clipboardPrefetchEnabled: false, autoPasteLinks: false };
     const onLink = vi.fn();
@@ -132,16 +158,18 @@ describe('VideoMetadataCoordinator', () => {
         playlist: { entries: [{ id: '1', title: 'One', url: 'https://example.com/one' }] }
       }
     }));
+    const current = { ...settings, cookiesBrowser: 'firefox' as const };
     const coordinator = new VideoMetadataCoordinator(
-      { fetch, enablePlaylists: true } as unknown as VideoMetadataService,
-      () => settings,
+      { fetch } as unknown as VideoMetadataService,
+      () => current,
       createTempDirectory()
     );
     coordinator.startClipboardWatcher();
     clipboardText = url;
     await vi.advanceTimersByTimeAsync(1100);
     expect(fetch).not.toHaveBeenCalled();
-    const result = await coordinator.fetch({ requestId: 'preview', url, settings });
+    const result = await coordinator.fetch({ requestId: 'preview', url, settings: current });
+    expect(coordinator.playlistBrowser('preview')).toBe('firefox');
     expect(result.result).toMatchObject({
       ok: true,
       data: { playlist: { entries: [{ title: 'One' }] } }
@@ -149,12 +177,19 @@ describe('VideoMetadataCoordinator', () => {
     const nested = await coordinator.fetch({
       requestId: 'child',
       url,
-      settings,
+      settings: current,
       allowPlaylist: false
     });
     expect(nested.result).toMatchObject({ ok: false, error: { code: 'UNSUPPORTED_URL' } });
-    expect((await coordinator.fetch({ requestId: 'again', url, settings })).result.ok).toBe(true);
+    expect(coordinator.playlistBrowser('child')).toBeUndefined();
+    expect(coordinator.playlistBrowser('preview')).toBe('firefox');
+    const cached = await coordinator.fetch({ requestId: 'again', url, settings: current });
+    expect(cached.result.ok).toBe(true);
+    expect(coordinator.playlistBrowser('again')).toBe('firefox');
+    expect(coordinator.playlistBrowser('preview')).toBeUndefined();
     expect(fetch).toHaveBeenCalledOnce();
+    await coordinator.fetch({ requestId: 'anonymous', url, settings });
+    expect(coordinator.playlistBrowser('anonymous')).toBe('none');
     coordinator.dispose();
   });
 
@@ -299,6 +334,47 @@ describe('VideoMetadataCoordinator', () => {
     expect(coordinator.hasClearableCacheEntries()).toBe(false);
     hiddenResult.resolve({ ok: false, error: { code: 'CANCELLED', message: 'Cancelled' } });
   });
+
+  it.each(['clear', 'refresh', 'replace'])(
+    'joins a cancelled hidden prefetch during shutdown after cache %s',
+    async (action) => {
+      const hidden = deferred<IpcResult<VideoMetadata>>();
+      const fetch = vi
+        .fn()
+        .mockReturnValueOnce(hidden.promise)
+        .mockResolvedValue({ ok: true, data: metadata('replacement') });
+      const cancel = vi.fn();
+      const coordinator = new VideoMetadataCoordinator(
+        { fetch, cancel } as unknown as VideoMetadataService,
+        () => settings,
+        createTempDirectory()
+      );
+      coordinator.startClipboardWatcher();
+      clipboardText = 'https://example.com/one';
+      await vi.advanceTimersByTimeAsync(1100);
+      const request = { requestId: 'visible', url: clipboardText, settings };
+      if (action === 'clear') coordinator.clearCacheEntries();
+      else if (action === 'refresh') await coordinator.fetch({ ...request, forceRefresh: true });
+      else {
+        clipboardText = 'https://example.com/two';
+        await vi.advanceTimersByTimeAsync(1100);
+      }
+      expect(cancel).toHaveBeenCalledWith(fetch.mock.calls[0][0]);
+      const count = fetch.mock.calls.length;
+      const stopped = vi.fn();
+      const done = coordinator.dispose().then(stopped);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stopped).not.toHaveBeenCalled();
+      expect((await coordinator.fetch(request)).result).toMatchObject({
+        ok: false,
+        error: { code: 'CANCELLED' }
+      });
+      expect(fetch).toHaveBeenCalledTimes(count);
+      hidden.resolve({ ok: false, error: { code: 'CANCELLED', message: 'Cancelled' } });
+      await done;
+      expect(stopped).toHaveBeenCalledOnce();
+    }
+  );
 
   it('reports retained size for settled metadata cache entries and clears them', async () => {
     const fetchMock = vi.fn(

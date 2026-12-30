@@ -19,6 +19,7 @@
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "test": "vitest run",
+    "test:media": "node scripts/test-media.mjs",
     "download:binaries": "node scripts/download-binaries.mjs --all",
     "download:binaries:current": "node scripts/download-binaries.mjs",
     "preflight:win-symlink": "node scripts/preflight-windows-symlink.mjs",
@@ -28,7 +29,7 @@
     "typecheck:v2": "tsc --noEmit -p tsconfig.web.v2.json",
     "licenses:generate": "node scripts/generate-third-party-notices.mjs",
     "build": "npm run licenses:generate && npm run typecheck && electron-vite build",
-    "postinstall": "electron-builder install-app-deps && node scripts/patch-electron-builder-nsis.mjs",
+    "postinstall": "install-electron && electron-builder install-app-deps && node scripts/patch-electron-builder-nsis.mjs",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && node scripts/patch-electron-builder-nsis.mjs && electron-builder --win",
     "build:win:local": "node scripts/build-windows-local.mjs",
@@ -48,7 +49,6 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@electron-toolkit/utils": "^4.0.0",
     "@iconify/react": "^6.0.4",
-    "@radix-ui/react-slot": "^1.5.0",
     "@shadcn/react": "^0.3.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -77,13 +77,14 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
-    "electron": "^39.8.10",
+    "electron": "45.8.3",
     "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.4.26",
+    "js-yaml": "4.3.2",
     "prettier": "^3.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -93,5 +94,10 @@
     "vite": "^7.3.8",
     "vitest": "^4.1.12"
   },
-  "license": "SEE LICENSE IN LICENSE"
+  "license": "SEE LICENSE IN LICENSE",
+  "overrides": {
+    "semver@7.0.0 - 7.8.5": "7.8.6",
+    "minimatch@^9 || ^10": "11.0.31",
+    "tar@^7": "8.2.3"
+  }
 }

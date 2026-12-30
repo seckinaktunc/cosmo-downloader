@@ -1,3 +1,4 @@
+import { redactLog } from './diagnostics';
 import { app, webContents } from 'electron';
 import { mkdirSync } from 'fs';
 import { join } from 'path';
@@ -41,11 +42,6 @@ type RawYtDlpFormat = {
   http_headers?: unknown;
 };
 
-type RawYtDlpFragment = {
-  url?: unknown;
-  duration?: unknown;
-};
-
 export type RawYtDlpMetadata = RawYtDlpFormat & {
   _type?: unknown;
   id?: unknown;
@@ -71,7 +67,11 @@ export type RawYtDlpMetadata = RawYtDlpFormat & {
 };
 
 function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
+  return typeof value === 'string' && value.length > 0 && !value.includes('\0') ? value : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -166,16 +166,11 @@ function parsePlatform(url: string, raw: RawYtDlpMetadata): string | undefined {
     return toDisplayPlatform(extractor);
   }
 
-  return getHostnamePlatform(asString(raw.webpage_url) ?? url);
+  return getHostnamePlatform(url);
 }
 
-function parseFormats(rawFormats: unknown): VideoFormat[] {
-  if (!Array.isArray(rawFormats)) {
-    return [];
-  }
-
-  return rawFormats.map((raw, index) => {
-    const format = raw as RawYtDlpFormat;
+function parseFormats(rawFormats: RawYtDlpFormat[]): VideoFormat[] {
+  return rawFormats.map((format, index) => {
     return {
       id: asString(format.format_id) ?? String(index),
       extension: asString(format.ext) ?? 'unknown',
@@ -183,7 +178,7 @@ function parseFormats(rawFormats: unknown): VideoFormat[] {
       resolution: asString(format.resolution),
       width: asNumber(format.width),
       height: asNumber(format.height),
-      fps: asNumber(format.fps),
+      fps: format.fps === 0 ? 0 : asPositiveNumber(format.fps),
       videoCodec: asString(format.vcodec),
       audioCodec: asString(format.acodec),
       audioBitrate: asNumber(format.abr),
@@ -217,16 +212,11 @@ function createScrubPreviewFragment(
 }
 
 function parseScrubPreview(
-  rawFormats: unknown,
+  rawFormats: RawYtDlpFormat[],
   duration: number | undefined
 ): ScrubPreviewStoryboard | undefined {
-  if (!Array.isArray(rawFormats)) {
-    return undefined;
-  }
-
   const candidates = rawFormats
-    .map((raw) => {
-      const format = raw as RawYtDlpFormat;
+    .map((format) => {
       const formatNote = asString(format.format_note)?.toLowerCase();
       const protocol = asString(format.protocol)?.toLowerCase();
       const looksLikeStoryboard = formatNote === 'storyboard' || protocol === 'mhtml';
@@ -248,8 +238,8 @@ function parseScrubPreview(
       const fallbackDuration = asPositiveNumber(duration);
       const fragments = Array.isArray(format.fragments)
         ? format.fragments
-            .map((rawFragment) => {
-              const fragment = rawFragment as RawYtDlpFragment;
+            .map((fragment) => {
+              if (!isRecord(fragment)) return null;
               return createScrubPreviewFragment(
                 asString(fragment.url),
                 asPositiveNumber(fragment.duration),
@@ -326,17 +316,25 @@ function parseScrubPreview(
   return candidates[0];
 }
 
-function playlistUrl(value: unknown): string | undefined {
-  if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) return undefined;
-  return validateUrl(value).normalized;
+function providerUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\r\n\0\\]/.test(value)) return;
+  // Validate the canonical URL that will travel back through IPC. Escaping
+  // Unicode can make it longer than the provider's original string.
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) return;
+    return validateUrl(url.href).normalized;
+  } catch {
+    return undefined;
+  }
 }
 
 function playlistThumbnail(raw: RawYtDlpMetadata): string | undefined {
-  const thumbnail = playlistUrl(raw.thumbnail);
+  const thumbnail = providerUrl(raw.thumbnail);
   if (thumbnail || !Array.isArray(raw.thumbnails)) return thumbnail;
   let fallback: string | undefined;
   for (const image of raw.thumbnails) {
-    const url = playlistUrl(image?.url);
+    const url = providerUrl(image?.url);
     if (!url) continue;
     if (image.width >= 320) return url;
     fallback = url;
@@ -361,7 +359,7 @@ function playlistEntries(
     // webpage_url. Use that entry's direct URL instead of reopening the list.
     const url =
       [item.webpage_url, item.url]
-        .map(playlistUrl)
+        .map(providerUrl)
         .find(
           (candidate) =>
             candidate && candidate !== parentUrl && classifyVideoUrl(candidate) === 'single'
@@ -391,15 +389,12 @@ function playlistEntries(
 export function parseMetadata(
   requestId: string,
   url: string,
-  raw: RawYtDlpMetadata,
-  allowPlaylist = true
+  raw: RawYtDlpMetadata
 ): VideoMetadata {
-  const platform = parsePlatform(url, raw);
+  const canonicalUrl = providerUrl(raw.webpage_url);
+  const platform = parsePlatform(canonicalUrl ?? url, raw);
   if (raw._type === 'playlist' || Array.isArray(raw.entries)) {
-    if (!allowPlaylist) {
-      throw new Error('Playlist and channel downloads are not available in this version.');
-    }
-    const webpageUrl = playlistUrl(raw.webpage_url) ?? url;
+    const webpageUrl = canonicalUrl ?? url;
     if (classifyVideoUrl(webpageUrl) === 'channel') {
       throw new Error('Channel links are not supported.');
     }
@@ -411,7 +406,7 @@ export function parseMetadata(
       platform,
       title: asString(raw.title) ?? 'Untitled playlist',
       uploader: asString(raw.uploader) ?? asString(raw.channel),
-      uploaderUrl: playlistUrl(raw.uploader_url) ?? playlistUrl(raw.channel_url),
+      uploaderUrl: providerUrl(raw.uploader_url) ?? providerUrl(raw.channel_url),
       thumbnail: playlistThumbnail(raw) ?? entries.find((entry) => entry.thumbnail)?.thumbnail,
       description: asString(raw.description),
       playlist: { entries },
@@ -424,18 +419,18 @@ export function parseMetadata(
   }
 
   // Direct media links can describe their only stream at the top level.
-  const hasStreams = Array.isArray(raw.formats) && raw.formats.length > 0;
-  const formats = parseFormats(!hasStreams && (raw.height || raw.fps) ? [raw] : raw.formats);
+  const streams = Array.isArray(raw.formats) ? raw.formats.filter(isRecord) : [];
+  const formats = parseFormats(!streams.length && (raw.height || raw.fps) ? [raw] : streams);
   const videoFormats = formats.filter(isVideoFormat);
   const duration = asNumber(raw.duration);
-  const scrubPreview = parseScrubPreview(raw.formats, duration);
+  const scrubPreview = parseScrubPreview(streams, duration);
 
   return {
     requestId,
     url,
     mediaId: asString(raw.id),
     uploadDate: asString(raw.upload_date),
-    webpageUrl: asString(raw.webpage_url),
+    webpageUrl: canonicalUrl,
     platform,
     title: asString(raw.title) ?? 'Untitled video',
     thumbnail: asString(raw.thumbnail),
@@ -478,8 +473,7 @@ export class VideoMetadataService {
 
   constructor(
     private readonly binaryService: BinaryService,
-    private readonly logsDirectory: string = join(app.getPath('userData'), 'logs'),
-    readonly enablePlaylists = false
+    private readonly logsDirectory: string = join(app.getPath('userData'), 'logs')
   ) {}
 
   cancel(requestId: string): void {
@@ -501,14 +495,12 @@ export class VideoMetadataService {
     }
 
     const kind = classifyVideoUrl(validation.normalized);
-    if ((kind === 'playlist' && !this.enablePlaylists) || kind === 'channel') {
+    if (kind === 'channel') {
       return {
         ok: false,
         error: {
           code: 'UNSUPPORTED_URL',
-          message: this.enablePlaylists
-            ? 'Channel links are not supported.'
-            : 'Only single-video links are supported in this version.'
+          message: 'Channel links are not supported.'
         }
       };
     }
@@ -522,13 +514,18 @@ export class VideoMetadataService {
 
     try {
       const binaries = this.binaryService.getPaths();
-      mkdirSync(this.logsDirectory, { recursive: true });
-      logPath = join(this.logsDirectory, `${requestId}.log`);
-      const writer = createLogWriter(logPath, (append) =>
-        broadcast(IPC_CHANNELS.logs.append, append)
-      );
-      appendLog = writer.append;
-      closeLog = writer.close;
+      try {
+        mkdirSync(this.logsDirectory, { recursive: true });
+        logPath = join(this.logsDirectory, `${requestId}.log`);
+        const writer = createLogWriter(logPath, (append) =>
+          broadcast(IPC_CHANNELS.logs.append, append)
+        );
+        appendLog = writer.append;
+        closeLog = writer.close;
+      } catch {
+        logPath = null;
+        appendLog = () => {};
+      }
 
       const emitFetchLifecycle = (state: MetadataFetchLifecycleEvent['state']): void => {
         if (!logPath) {
@@ -547,7 +544,7 @@ export class VideoMetadataService {
       };
 
       appendLog(
-        `[${now()}] Fetch started\nURL: ${normalizedUrl}\nLog: ${logPath}\n\n[${now()}] Stage: fetching_metadata\n[${now()}] Process: yt-dlp\n\n`
+        `[${now()}] Fetch started\n\n[${now()}] Stage: fetching_metadata\n[${now()}] Process: yt-dlp\n\n`
       );
       emitFetchLifecycle('started');
       const args = [
@@ -561,7 +558,7 @@ export class VideoMetadataService {
       ];
       // --no-playlist keeps mixed video/list URLs on the individual video.
       // --flat-playlist avoids resolving every item when the URL is a collection.
-      if (this.enablePlaylists) args.push('--flat-playlist', '--encoding', 'utf-8');
+      args.push('--flat-playlist', '--encoding', 'utf-8');
 
       if (settings.cookiesBrowser !== 'none') {
         args.push('--cookies-from-browser', settings.cookiesBrowser);
@@ -571,7 +568,6 @@ export class VideoMetadataService {
 
       const result = await captureProcess(binaries.ytdlp, args, {
         signal: controller.signal,
-        onStdout: appendLog,
         onStderr: appendLog
       });
       if (controller.signal.aborted) {
@@ -588,13 +584,13 @@ export class VideoMetadataService {
           error: {
             code: 'UNSUPPORTED_URL',
             message: 'This URL is not supported.',
-            details: result.stderr.trim()
+            details: redactLog(result.stderr.trim())
           }
         };
       }
 
       const parsed = JSON.parse(result.stdout) as RawYtDlpMetadata;
-      const metadata = parseMetadata(requestId, normalizedUrl, parsed, this.enablePlaylists);
+      const metadata = parseMetadata(requestId, normalizedUrl, parsed);
       metadata.fetchedAt = now();
       appendLog(`\n[${metadata.fetchedAt}] Fetch completed.\n`);
       emitFetchLifecycle('succeeded');
@@ -636,7 +632,7 @@ export class VideoMetadataService {
         ok: false,
         error: {
           code: 'PROCESS_FAILED',
-          message: error instanceof Error ? error.message : String(error)
+          message: redactLog(error instanceof Error ? error.message : String(error))
         }
       };
     } finally {

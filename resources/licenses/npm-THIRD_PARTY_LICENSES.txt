@@ -2986,11 +2986,11 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-builder-util-runtime 9.7.0
+builder-util-runtime 9.7.1
 
 License: MIT
 
-Package: https://www.npmjs.com/package/builder-util-runtime/v/9.7.0
+Package: https://www.npmjs.com/package/builder-util-runtime/v/9.7.1
 
 Author: Vladimir Krivosheev
 
@@ -3384,11 +3384,11 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-electron-updater 6.8.11
+electron-updater 6.8.12
 
 License: MIT
 
-Package: https://www.npmjs.com/package/electron-updater/v/6.8.11
+Package: https://www.npmjs.com/package/electron-updater/v/6.8.12
 
 Author: Vladimir Krivosheev
 
@@ -4169,11 +4169,11 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-semver 7.7.4
+semver 7.8.6
 
 License: ISC
 
-Package: https://www.npmjs.com/package/semver/v/7.7.4
+Package: https://www.npmjs.com/package/semver/v/7.8.6
 
 Author: GitHub Inc.
 

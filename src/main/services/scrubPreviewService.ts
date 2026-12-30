@@ -1,5 +1,4 @@
-import { net } from 'electron';
-import { extname } from 'path';
+import { fetchRemoteImage, validateRemoteImageUrl } from './remoteImage';
 import type {
   FetchScrubPreviewFragmentRequest,
   FetchScrubPreviewFragmentResult,
@@ -22,15 +21,6 @@ type SucceededFragmentCacheEntry = {
 
 type FragmentCacheEntry = InflightFragmentCacheEntry | SucceededFragmentCacheEntry;
 
-function validateRemoteImageUrl(value: string): URL | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null;
-  } catch {
-    return null;
-  }
-}
-
 function normalizeHeaders(
   headers: ScrubPreviewHeaders | undefined
 ): ScrubPreviewHeaders | undefined {
@@ -41,7 +31,13 @@ function normalizeHeaders(
   const entries = Object.entries(headers)
     .filter((entry): entry is [string, string] => {
       const [key, value] = entry;
-      return key.trim().length > 0 && typeof value === 'string' && value.trim().length > 0;
+      return (
+        /^(accept|accept-language|user-agent|referer|origin)$/i.test(key) &&
+        typeof value === 'string' &&
+        value.trim().length > 0 &&
+        value.length <= 8192 &&
+        !/[\r\n]/.test(value)
+      );
     })
     .sort(([left], [right]) => left.localeCompare(right));
 
@@ -50,16 +46,6 @@ function normalizeHeaders(
 
 function createCacheKey(url: string, headers: ScrubPreviewHeaders | undefined): string {
   return `${url}\u001f${JSON.stringify(headers ?? {})}`;
-}
-
-function contentTypeFromUrl(url: URL): string | undefined {
-  const extension = extname(url.pathname).replace(/^\./, '').toLowerCase();
-
-  if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg';
-  if (extension === 'png') return 'image/png';
-  if (extension === 'webp') return 'image/webp';
-  if (extension === 'gif') return 'image/gif';
-  return undefined;
 }
 
 function getBudgetEntryId(cacheKey: string): string {
@@ -127,23 +113,8 @@ export class ScrubPreviewService {
 
     const promise = (async (): Promise<IpcResult<FetchScrubPreviewFragmentResult>> => {
       try {
-        const response = await net.fetch(url.toString(), headers ? { headers } : undefined);
-        if (!response.ok) {
-          return fail(
-            'PROCESS_FAILED',
-            `Scrub preview request failed with status ${response.status}.`
-          );
-        }
-
-        const contentType =
-          response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ??
-          contentTypeFromUrl(url);
-        if (!contentType?.startsWith('image/')) {
-          return fail('PROCESS_FAILED', 'Scrub preview response was not an image.');
-        }
-
-        const arrayBuffer = await response.arrayBuffer();
-        const dataUrl = `data:${contentType};base64,${Buffer.from(arrayBuffer).toString('base64')}`;
+        const { contentType, buffer } = await fetchRemoteImage(url, headers);
+        const dataUrl = `data:${contentType};base64,${buffer.toString('base64')}`;
         return ok({ dataUrl });
       } catch (error) {
         return fail('PROCESS_FAILED', error instanceof Error ? error.message : String(error));

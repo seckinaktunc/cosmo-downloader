@@ -60,16 +60,16 @@ afterEach(() => {
 });
 
 describe('VideoMetadataService fetch logging', () => {
-  it('fetches flat playlists in V2 without switching mixed video links to playlist mode', async () => {
+  it('fetches flat playlists without switching mixed video links to playlist mode', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'cosmo-playlist-'));
     tempDirs.push(directory);
     const binary = { getPaths: () => ({ ytdlp: '/bin/yt-dlp', deno: '/bin/deno' }) } as never;
     const playlist = 'https://youtube.com/playlist?list=list';
     const mixed = 'https://youtube.com/watch?v=abcdefghijk&list=list';
-    const v2 = new VideoMetadataService(binary, directory, true);
-    const v1 = new VideoMetadataService(binary, directory);
-    expect(await v1.fetch('old', playlist, settings)).toMatchObject({ ok: false });
-    expect(await v2.fetch('channel', 'https://www.youtube.com/@example', settings)).toMatchObject({
+    const service = new VideoMetadataService(binary, directory);
+    expect(
+      await service.fetch('channel', 'https://www.youtube.com/@example', settings)
+    ).toMatchObject({
       ok: false
     });
     expect(captureProcess).not.toHaveBeenCalled();
@@ -84,13 +84,13 @@ describe('VideoMetadataService fetch logging', () => {
         stderr: '',
         stdout: JSON.stringify({ title: 'Only one', formats: [] })
       });
-    const collection = await v2.fetch('whole', playlist, settings);
+    const collection = await service.fetch('whole', playlist, settings);
     expect(collection).toMatchObject({
       ok: true,
       data: { title: 'All', playlist: { entries: [{ url: mixed }] } }
     });
     expect(readFileSync(join(directory, 'whole.log'), 'utf8')).toContain('Fetch completed');
-    const single = await v2.fetch('mixed', mixed, settings);
+    const single = await service.fetch('mixed', mixed, settings);
     expect(single).toMatchObject({ ok: true, data: { title: 'Only one' } });
     expect(vi.mocked(captureProcess).mock.calls[0][1]).toContain('--flat-playlist');
     expect(vi.mocked(captureProcess).mock.calls[1][1]).toContain('--no-playlist');
@@ -130,19 +130,21 @@ describe('VideoMetadataService fetch logging', () => {
         '--dump-single-json',
         '--skip-download',
         '--no-playlist',
+        '--flat-playlist',
+        '--encoding',
+        'utf-8',
         'https://example.com/video'
       ],
       expect.objectContaining({
-        onStdout: expect.any(Function),
         onStderr: expect.any(Function)
       })
     );
     const logPath = join(directory, 'request-1.log');
     const logContent = readFileSync(logPath, 'utf8');
     expect(logContent).toContain('Fetch started');
-    expect(logContent).toContain('https://example.com/video');
+    expect(logContent).not.toContain('https://example.com/video');
     expect(logContent).toContain('[youtube] Downloading webpage');
-    expect(logContent).toContain('"title":"Video"');
+    expect(logContent).not.toContain('"title":"Video"');
     expect(send).toHaveBeenCalledWith(
       IPC_CHANNELS.video.fetchLifecycle,
       expect.objectContaining({ requestId: 'request-1', state: 'started', logPath })
@@ -225,6 +227,9 @@ describe('VideoMetadataService fetch logging', () => {
         '--dump-single-json',
         '--skip-download',
         '--no-playlist',
+        '--flat-playlist',
+        '--encoding',
+        'utf-8',
         '--cookies-from-browser',
         'safari',
         'https://example.com/video'

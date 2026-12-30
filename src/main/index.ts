@@ -256,8 +256,7 @@ app.whenReady().then(async () => {
   const services = registerIpcHandlers({
     fitWindowToMinimumHeight: isV2Development,
     enablePreferences: isV2Development,
-    enableHistoryVisibility: isV2Development,
-    enablePlaylists: isV2Development
+    enableHistoryVisibility: isV2Development
   });
 
   if (isSplashPreviewEnabled()) {

@@ -1,3 +1,5 @@
+import { savedSettings, savedMetadata } from './savedMedia';
+import { withCookieConsent } from './cookieConsent';
 import { app, clipboard, shell, type WebContents, webContents } from 'electron';
 import { randomUUID } from 'crypto';
 import { existsSync } from 'fs';
@@ -41,6 +43,7 @@ const HISTORY_STATUSES = new Set<DownloadHistoryEntry['status']>([
 type LoadedHistoryEntries = {
   entries: DownloadHistoryEntry[];
   needsRewrite: boolean;
+  discardedInvalid?: boolean;
 };
 
 function now(): string {
@@ -53,36 +56,50 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function deserializeEntries(value: unknown): LoadedHistoryEntries {
   if (!Array.isArray(value)) {
-    return { entries: [], needsRewrite: true };
+    return { entries: [], needsRewrite: true, discardedInvalid: true };
   }
 
   let needsRewrite = false;
+  let discardedInvalid = false;
   const entries: DownloadHistoryEntry[] = [];
 
+  const ids = new Set<string>();
   for (const entry of value) {
     if (!(isRecord(entry) && typeof entry.id === 'string' && isRecord(entry.metadata))) {
-      needsRewrite = true;
+      discardedInvalid = true;
       continue;
     }
 
+    const metadata = savedMetadata(entry.metadata, entry.id);
+    if (!metadata || !entry.id || ids.has(entry.id)) {
+      discardedInvalid = true;
+      continue;
+    }
+    ids.add(entry.id);
     const exportSettings = mergeExportSettings(entry.exportSettings);
     if (JSON.stringify(exportSettings) !== JSON.stringify(entry.exportSettings ?? null)) {
       needsRewrite = true;
     }
 
-    if (!HISTORY_STATUSES.has(entry.status as DownloadHistoryEntry['status'])) {
+    if (
+      entry.status === 'started' ||
+      !HISTORY_STATUSES.has(entry.status as DownloadHistoryEntry['status'])
+    ) {
       needsRewrite = true;
     }
 
     entries.push({
       id: entry.id,
       queueItemId: typeof entry.queueItemId === 'string' ? entry.queueItemId : undefined,
-      metadata: entry.metadata as DownloadHistoryEntry['metadata'],
+      metadata,
       exportSettings,
-      settings: entry.settings as DownloadHistoryEntry['settings'],
-      status: HISTORY_STATUSES.has(entry.status as DownloadHistoryEntry['status'])
-        ? (entry.status as DownloadHistoryEntry['status'])
-        : 'completed',
+      settings: savedSettings(entry.settings),
+      status:
+        entry.status === 'started'
+          ? 'cancelled'
+          : HISTORY_STATUSES.has(entry.status as DownloadHistoryEntry['status'])
+            ? (entry.status as DownloadHistoryEntry['status'])
+            : 'failed',
       createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : now(),
       updatedAt:
         typeof entry.updatedAt === 'string'
@@ -96,12 +113,13 @@ function deserializeEntries(value: unknown): LoadedHistoryEntries {
     });
   }
 
-  return { entries, needsRewrite };
+  return { entries, needsRewrite, discardedInvalid };
 }
 
 function loadEntries(filePath: string): ReturnType<typeof loadJsonFileState<LoadedHistoryEntries>> {
-  return loadJsonFileState(filePath, {
+  return loadJsonFileState<LoadedHistoryEntries>(filePath, {
     createFallback: () => ({ entries: [], needsRewrite: false }),
+    preserveOriginal: (loaded) => !!loaded.discardedInvalid,
     deserialize: deserializeEntries
   });
 }
@@ -117,13 +135,13 @@ export class HistoryService {
     private readonly canRecord: () => boolean = () => true
   ) {
     const loaded = loadEntries(filePath);
-    this.entries = loaded.value.entries;
+    this.entries = loaded.value.entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     this.persistence = new BufferedJsonFile(this.filePath, {
       getValue: () => this.entries
     });
 
     if (loaded.needsRewrite || loaded.wasMissing || loaded.value.needsRewrite) {
-      void this.persistence.flushNow();
+      this.persistence.flushInBackground();
     }
   }
 
@@ -144,7 +162,7 @@ export class HistoryService {
   list(request: HistoryListRequest): HistoryListResult {
     const offset = Math.max(0, Math.trunc(request.offset));
     const limit = Math.max(0, Math.trunc(request.limit));
-    const entries = this.visibleEntries(this.get());
+    const entries = this.visibleEntries(this.entries);
     const page = entries.slice(offset, offset + limit);
     const selectedEntry =
       request.includeEntryId && !page.some((item) => item.id === request.includeEntryId)
@@ -238,7 +256,7 @@ export class HistoryService {
 
     entry.exportSettings = mergeExportSettings(exportSettings);
     entry.updatedAt = now();
-    await this.flushAndBroadcast();
+    this.persistence.scheduleWrite();
     return ok(entry);
   }
 
@@ -253,6 +271,7 @@ export class HistoryService {
     }
 
     Object.assign(entry, update, { status, updatedAt: now() });
+    this.trimToLimit();
     await this.flushAndBroadcast();
     return entry;
   }
@@ -260,7 +279,8 @@ export class HistoryService {
   async startDownload(
     sender: WebContents,
     downloadService: Pick<DownloadService, 'isActive' | 'start'>,
-    entryId: string
+    entryId: string,
+    preferences?: () => DownloadHistoryEntry['settings']
   ): Promise<IpcResult<DownloadProgress>> {
     const entry = this.entries.find((candidate) => candidate.id === entryId);
     if (!entry) {
@@ -282,35 +302,51 @@ export class HistoryService {
       return fail('BUSY', 'A download is already running.');
     }
 
+    const previous = { ...entry };
     this.promoteToStarted(entry);
-    await this.flushAndBroadcast();
+    try {
+      await this.flushAndBroadcast();
+    } catch {
+      Object.assign(entry, previous, {
+        logPath: previous.logPath,
+        outputPath: previous.outputPath,
+        error: previous.error,
+        queueItemId: previous.queueItemId
+      });
+      this.writeAndBroadcast();
+      return fail('PROCESS_FAILED', 'Could not save download history.');
+    }
 
     let recordedLogPath: string | undefined;
-    const result = await downloadService.start(
-      sender,
-      {
-        metadata: entry.metadata,
-        exportSettings: entry.exportSettings,
-        settings: entry.settings,
-        outputPath: entry.exportSettings.savePath
-      },
-      {
-        onProgress: (progress) => {
-          if (recordedLogPath || !progress.logPath) {
-            return;
+    const result = await downloadService
+      .start(
+        sender,
+        {
+          metadata: entry.metadata,
+          exportSettings: entry.exportSettings,
+          settings: preferences ? withCookieConsent(entry.settings, preferences()) : entry.settings,
+          outputPath: entry.exportSettings.savePath
+        },
+        {
+          onProgress: (progress) => {
+            if (recordedLogPath || !progress.logPath) {
+              return;
+            }
+
+            recordedLogPath = progress.logPath;
+            void this.attachLogPath(entry.id, progress.logPath).catch(() =>
+              this.persistence.scheduleWrite()
+            );
           }
-
-          recordedLogPath = progress.logPath;
-          void this.attachLogPath(entry.id, progress.logPath);
         }
-      }
-    );
-
+      )
+      .catch(() => fail<DownloadProgress>('PROCESS_FAILED', 'Could not start the download.'));
+    // A diagnostic write failure must not turn a published file into a failed job.
     if (result.ok) {
       await this.update(entry.id, 'completed', {
         outputPath: result.data.outputPath,
         logPath: result.data.logPath
-      });
+      }).catch(() => this.persistence.scheduleWrite());
       return result;
     }
 
@@ -318,7 +354,7 @@ export class HistoryService {
     await this.update(entry.id, status, {
       error: result.error.message,
       logPath: result.error.details
-    });
+    }).catch(() => this.persistence.scheduleWrite());
     return result;
   }
 
@@ -340,6 +376,12 @@ export class HistoryService {
 
   find(entryId: string): DownloadHistoryEntry | undefined {
     return this.entries.find((entry) => entry.id === entryId);
+  }
+
+  findPlaylistByRequestId(requestId: string): DownloadHistoryEntry | undefined {
+    return this.entries.find(
+      (entry) => entry.metadata.playlist && entry.metadata.requestId === requestId
+    );
   }
 
   findReusableFetchedByRequestId(requestId: string): DownloadHistoryEntry | undefined {
@@ -376,7 +418,11 @@ export class HistoryService {
 
   async openMedia(entryId: string): Promise<boolean> {
     const outputPath = this.find(entryId)?.outputPath;
-    if (!outputPath || !existsSync(outputPath)) {
+    if (
+      !outputPath ||
+      !/\.(mp4|mov|webm|mkv|mp3|wav)$/i.test(outputPath) ||
+      !existsSync(outputPath)
+    ) {
       return false;
     }
 
@@ -394,13 +440,13 @@ export class HistoryService {
     return true;
   }
 
-  copySource(entryId: string): boolean {
+  async copySource(entryId: string): Promise<boolean> {
     const url = this.find(entryId)?.metadata.webpageUrl ?? this.find(entryId)?.metadata.url;
     if (!url) {
       return false;
     }
 
-    clipboard.writeText(url);
+    await clipboard.writeText(url);
     return true;
   }
 
@@ -435,12 +481,16 @@ export class HistoryService {
       return false;
     }
 
-    const sortedEntries = this.get();
-    if (sortedEntries.length <= limit) {
+    if (this.entries.length <= limit) {
       return false;
     }
 
-    this.entries = sortedEntries.slice(0, limit);
+    // In-flight rows must remain addressable until their terminal status
+    // has been recorded, even at a limit below the concurrency setting.
+    const ordered = this.get();
+    const kept = ordered.filter((entry, index) => index < limit || entry.status === 'started');
+    if (kept.length === this.entries.length) return false;
+    this.entries = kept;
     return true;
   }
 

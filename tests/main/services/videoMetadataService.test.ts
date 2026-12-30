@@ -1,8 +1,64 @@
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { requestRules } from '@main/ipc/requestValidation';
 import { parseMetadata } from '@main/services/videoMetadataService';
+import { createDefaultSettings, DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
+import { IPC_CHANNELS } from '@shared/ipc';
 import { classifyVideoUrl } from '@shared/url';
 
 describe('parseMetadata', () => {
+  it('keeps valid streams and preview fragments when a provider returns partial metadata', () => {
+    const image = 'https://example.com/tile.jpg';
+    const metadata = parseMetadata('request', 'https://example.com/video', {
+      title: 'Video',
+      formats: [
+        null,
+        'unknown',
+        { format_id: 'a', ext: 'mp4', fps: -1, height: 720 },
+        { format_id: 'b', ext: 'webm', fps: 25, height: 1080 },
+        {
+          protocol: 'mhtml',
+          width: 128,
+          height: 72,
+          rows: 1,
+          columns: 2,
+          fps: 0.25,
+          fragments: [null, { url: image, duration: 8 }]
+        }
+      ]
+    });
+    expect(metadata.formats).toHaveLength(3);
+    expect(metadata.formats[0]).toMatchObject({ id: 'a', height: 720, fps: undefined });
+    expect(metadata.fpsOptions).toEqual([25]);
+    expect(metadata.scrubPreview?.fragments).toEqual([
+      { url: image, frameCount: 2, durationSeconds: 8 }
+    ]);
+  });
+
+  it('falls back to the submitted URL for invalid provider links and keeps the job usable', () => {
+    const url = 'https://example.com/video';
+    const settings = createDefaultSettings(resolve('fake-downloads'));
+    for (const webpage_url of [
+      '/watch',
+      'https://user@example.com/clip',
+      'https://example.com/' + 'a'.repeat(4096),
+      'https://example.com/' + '例'.repeat(500)
+    ]) {
+      const metadata = parseMetadata('request', url, {
+        webpage_url,
+        title: 'Video',
+        formats: [null, { format_id: 'a', ext: 'mp4', fps: -1 }]
+      });
+      expect(metadata.webpageUrl).toBeUndefined();
+      expect(metadata.url).toBe(url);
+      const job = { settings, metadata, exportSettings: DEFAULT_EXPORT_SETTINGS };
+      expect(requestRules[IPC_CHANNELS.queue.add](job)).toBe(true);
+      expect(requestRules[IPC_CHANNELS.history.recordFetch]({ ...job, status: 'fetched' })).toBe(
+        true
+      );
+    }
+  });
+
   it('keeps playlist order, repeats and missing entries without storing stream data', () => {
     const track = {
       id: 'abcdefghijk',
