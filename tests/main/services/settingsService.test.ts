@@ -37,6 +37,10 @@ it('resets preferences and last-used options while retaining custom presets and 
   const current = {
     ...createDefaultSettings('/downloads'),
     lastDownloadDirectory: '/recent',
+    historyLimitItems: 1000,
+    historyRetentionDays: 90 as const,
+    logRetentionDays: 0 as const,
+    clipboardPrefetchEnabled: true,
     lastAutomaticUpdateCheckAt: '2026-01-01T00:00:00Z',
     lastNotifiedAppVersion: '1.0.0',
     lastMediaTab: 'queue' as const,
@@ -52,6 +56,10 @@ it('resets preferences and last-used options while retaining custom presets and 
       ...createDefaultSettings('/downloads'),
       lastAutomaticUpdateCheckAt: current.lastAutomaticUpdateCheckAt,
       lastNotifiedAppVersion: current.lastNotifiedAppVersion,
+      historyLimitItems: 1000,
+      historyRetentionDays: 90,
+      logRetentionDays: 0,
+      clipboardPrefetchEnabled: false,
       lastMediaTab: 'queue',
       compactMode: true,
       alwaysOnTop: true
@@ -63,7 +71,14 @@ it('resets preferences and last-used options while retaining custom presets and 
 });
 
 describe('mergeSettings', () => {
-  it('normalizes V2 controls while preserving valid preferences', () => {
+  it('defaults network prefetch off and retains explicit choices', () => {
+    const defaults = createDefaultSettings('/downloads');
+    expect(defaults.clipboardPrefetchEnabled).toBe(false);
+    expect(
+      mergeSettings(defaults, { clipboardPrefetchEnabled: true }).clipboardPrefetchEnabled
+    ).toBe(true);
+  });
+  it('normalizes current controls while preserving valid preferences', () => {
     const defaults = createDefaultSettings('/downloads');
     const merged = mergeSettings(defaults, {
       ambientLightIntensity: 125,

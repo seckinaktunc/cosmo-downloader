@@ -1,3 +1,4 @@
+import { OUTPUT_FORMATS, VIDEO_CODECS, AUDIO_CODECS } from './formatOptions';
 import type {
   AppSettings,
   ExportSettings,
@@ -34,15 +35,27 @@ export function mergeExportSettings(value: unknown): ExportSettings {
     return { ...DEFAULT_EXPORT_SETTINGS };
   }
 
+  const positive = (v: unknown): number | 'auto' =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 'auto';
+  // Older previews stored 0–0 for clips shorter than one whole second.
+  const emptyRange = (value.trimStartSeconds ?? 0) === 0 && value.trimEndSeconds === 0;
   return {
-    ...DEFAULT_EXPORT_SETTINGS,
-    ...value,
+    outputFormat:
+      OUTPUT_FORMATS.find((x) => x === value.outputFormat) ?? DEFAULT_EXPORT_SETTINGS.outputFormat,
+    videoCodec: VIDEO_CODECS.find((x) => x === value.videoCodec) ?? 'auto',
+    audioCodec: AUDIO_CODECS.find((x) => x === value.audioCodec) ?? 'auto',
+    resolution: positive(value.resolution),
+    frameRate: positive(value.frameRate),
+    audioBitrate: positive(value.audioBitrate),
+    videoBitrate: positive(value.videoBitrate),
     trimStartSeconds:
       typeof value.trimStartSeconds === 'number' && Number.isFinite(value.trimStartSeconds)
         ? Math.max(0, Math.round(value.trimStartSeconds))
         : DEFAULT_EXPORT_SETTINGS.trimStartSeconds,
     trimEndSeconds:
-      typeof value.trimEndSeconds === 'number' && Number.isFinite(value.trimEndSeconds)
+      !emptyRange &&
+      typeof value.trimEndSeconds === 'number' &&
+      Number.isFinite(value.trimEndSeconds)
         ? Math.max(0, Math.round(value.trimEndSeconds))
         : undefined,
     savePath:
@@ -112,7 +125,7 @@ export function createDefaultSettings(downloadsPath: string): AppSettings {
     compactMode: false,
     ambientLightEnabled: true,
     lastMediaTab: 'history',
-    clipboardPrefetchEnabled: true,
+    clipboardPrefetchEnabled: false,
     cacheLimitMb: 50,
     historyLimitItems: 500,
     historyVisibility: { ...DEFAULT_HISTORY_VISIBILITY },

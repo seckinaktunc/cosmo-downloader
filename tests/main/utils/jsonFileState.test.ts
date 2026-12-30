@@ -1,4 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import {
+  mkdirSync,
+  renameSync,
+  readdirSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -38,7 +47,8 @@ describe('BufferedJsonFile', () => {
     state.value = 3;
     persistence.scheduleWrite();
 
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await vi.waitFor(() => expect(existsSync(filePath)).toBe(true));
+    await persistence.flushPendingOnDispose();
 
     expect(serialize).toHaveBeenCalledTimes(1);
     expect(readFileSync(filePath, 'utf8')).toBe('{"value":3}\n');
@@ -55,6 +65,56 @@ describe('BufferedJsonFile', () => {
     await persistence.flushNow();
 
     expect(readFileSync(filePath, 'utf8')).toBe('{\n  "value": 7\n}\n');
+  });
+
+  it('keeps the last good file and retries failed writes at shutdown', async () => {
+    const path = createTempPath('state.json');
+    writeFileSync(path, '{"old":true}');
+    const serialize = vi
+      .fn(() => '{"new":true}')
+      .mockImplementationOnce(() => {
+        throw new Error('serialization failed');
+      });
+    const file = new BufferedJsonFile(path, { getValue: () => ({}), serialize });
+    await expect(file.flushNow()).rejects.toThrow('serialization failed');
+    expect(readFileSync(path, 'utf8')).toBe('{"old":true}');
+    await file.flushPendingOnDispose();
+    expect(readFileSync(path, 'utf8')).toBe('{"new":true}');
+  });
+
+  it('removes a failed sibling temp file and commits the newest value after recovery', async () => {
+    const path = createTempPath('state.json');
+    mkdirSync(path);
+    let value = 1;
+    const file = new BufferedJsonFile(path, { getValue: () => value });
+    await expect(file.flushNow()).rejects.toThrow();
+    expect(readdirSync(join(path, '..'))).toEqual(['state.json']);
+    renameSync(path, path + '.moved');
+    value = 2;
+    await file.flushPendingOnDispose();
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toBe(2);
+  });
+
+  it('serializes racing edits and flushes the latest revision', async () => {
+    const path = createTempPath('state.json');
+    let value = 1;
+    const file = new BufferedJsonFile(path, { getValue: () => value });
+    const first = file.flushNow();
+    value = 2;
+    file.scheduleWrite();
+    await Promise.all([first, file.flushPendingOnDispose()]);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toBe(2);
+  });
+
+  it('distinguishes read errors from corrupt data without replacing an unreadable file', async () => {
+    const path = createTempPath('locked.json');
+    mkdirSync(path);
+    const loaded = loadJsonFileState(path, { createFallback: () => 0, deserialize: Number });
+    expect(loaded).toEqual({ value: 0, needsRewrite: false, wasMissing: false });
+    renameSync(path, path + '.moved');
+    const file = new BufferedJsonFile(path, { getValue: () => 123 });
+    await expect(file.flushNow()).rejects.toThrow('unreadable');
+    expect(existsSync(path)).toBe(false);
   });
 
   it('flushes pending writes during dispose', async () => {

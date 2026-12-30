@@ -20,6 +20,10 @@ export function createResetPreferences(
       ...createDefaultSettings(current.defaultDownloadLocation),
       lastAutomaticUpdateCheckAt: current.lastAutomaticUpdateCheckAt,
       lastNotifiedAppVersion: current.lastNotifiedAppVersion,
+      // Reset must not shorten retention or silently discard existing records.
+      historyLimitItems: current.historyLimitItems,
+      historyRetentionDays: current.historyRetentionDays,
+      logRetentionDays: current.logRetentionDays,
       lastMediaTab: current.lastMediaTab,
       compactMode: current.compactMode,
       alwaysOnTop: current.alwaysOnTop
@@ -249,7 +253,7 @@ export class SettingsService {
       const loaded = loadSettingsStateFromFile(this.filePath, app.getPath('downloads'));
       this.settings = loaded.value;
       if (loaded.needsRewrite || loaded.wasMissing) {
-        void this.persistence.flushNow();
+        this.persistence.flushInBackground();
       }
     }
 
@@ -257,9 +261,16 @@ export class SettingsService {
   }
 
   async update(update: SettingsUpdate): Promise<AppSettings> {
-    this.settings = mergeSettings(this.get(), { ...this.get(), ...update });
-    await this.persistence.flushNow();
-    return this.settings;
+    const previous = this.get();
+    const next = mergeSettings(previous, { ...previous, ...update });
+    this.settings = next;
+    try {
+      await this.persistence.flushNow();
+      return this.get();
+    } catch (error) {
+      if (this.settings === next) this.settings = previous;
+      throw error;
+    }
   }
 
   async dispose(): Promise<void> {
