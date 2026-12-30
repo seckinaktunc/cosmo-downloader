@@ -12,11 +12,12 @@ import type {
 } from '../../shared/types';
 import { fail, ok } from '../utils/ipcResult';
 import type { SettingsService } from './settingsService';
+import { isVersionGreater } from './updateNotifierHelpers';
 
-const MAC_UPDATE_BASE_URL =
-  'https://github.com/seckinaktunc/cosmo-downloader/releases/latest/download/';
+const RELEASE_REPOSITORY = 'seckinaktunc/cosmo-downloader';
+const MAC_UPDATE_BASE_URL = `https://github.com/${RELEASE_REPOSITORY}/releases/latest/download/`;
 const MAC_UPDATER_CACHE_DIR_NAME = 'cosmo-downloader-updater';
-const RELEASE_PAGE_BASE_URL = 'https://github.com/seckinaktunc/cosmo-downloader/releases/tag/v';
+const RELEASE_PAGE_BASE_URL = `https://github.com/${RELEASE_REPOSITORY}/releases/tag/v`;
 
 type UpdateCheckMode = 'launch' | 'manual';
 
@@ -51,6 +52,7 @@ type UpdaterClient = {
 type UpdateServiceOptions = {
   updater?: UpdaterClient;
   isPackaged?: () => boolean;
+  allowDevelopmentChecks?: boolean;
   isMediaBusy?: () => boolean;
   now?: () => Date;
   platform?: NodeJS.Platform;
@@ -158,6 +160,7 @@ export function getReleasePageUrl(version: string): string {
 export class UpdateService {
   private readonly updater: UpdaterClient;
   private readonly isPackaged: () => boolean;
+  private readonly readOnlyChecks: boolean;
   private readonly isMediaBusy: () => boolean;
   private readonly now: () => Date;
   private readonly platform: NodeJS.Platform;
@@ -173,6 +176,7 @@ export class UpdateService {
   ) {
     this.updater = options.updater ?? (autoUpdater as unknown as UpdaterClient);
     this.isPackaged = options.isPackaged ?? (() => app.isPackaged);
+    this.readOnlyChecks = !!options.allowDevelopmentChecks && !this.isPackaged();
     this.isMediaBusy = options.isMediaBusy ?? (() => false);
     this.now = options.now ?? (() => new Date());
     this.platform = options.platform ?? process.platform;
@@ -211,6 +215,8 @@ export class UpdateService {
   }
 
   async download(): Promise<IpcResult<UpdateState>> {
+    if (this.readOnlyChecks)
+      return fail('UPDATE_UNAVAILABLE', 'Open the release page to download the app.');
     if (this.state.status === 'downloaded') {
       return ok(this.state);
     }
@@ -236,6 +242,8 @@ export class UpdateService {
   }
 
   async retryDownload(): Promise<IpcResult<UpdateState>> {
+    if (this.readOnlyChecks)
+      return fail('UPDATE_UNAVAILABLE', 'Open the release page to download the app.');
     this.setState({
       ...this.state,
       status: 'downloading',
@@ -253,6 +261,8 @@ export class UpdateService {
   }
 
   install(): IpcResult<UpdateState> {
+    if (this.readOnlyChecks)
+      return fail('UPDATE_UNAVAILABLE', 'Development builds cannot install updates.');
     if (this.state.status !== 'downloaded') {
       return fail('VALIDATION_ERROR', 'No downloaded update is ready to install.');
     }
@@ -266,7 +276,7 @@ export class UpdateService {
   }
 
   private async checkForUpdates(mode: UpdateCheckMode): Promise<IpcResult<UpdateState>> {
-    const unavailableReason = this.getUnavailableReason();
+    const unavailableReason = this.readOnlyChecks ? null : this.getUnavailableReason();
     if (unavailableReason) {
       const state: UpdateState = {
         status: 'unavailable',
@@ -291,6 +301,10 @@ export class UpdateService {
     });
 
     try {
+      if (this.readOnlyChecks) {
+        await this.checkDevelopmentRelease();
+        return ok(this.state);
+      }
       const result = await this.updater.checkForUpdates();
       if (result == null) {
         this.setState({
@@ -306,6 +320,29 @@ export class UpdateService {
     } finally {
       this.activeCheckMode = null;
     }
+  }
+
+  // An unpackaged app has no installer feed. Read the stable release without invoking electron-updater.
+  private async checkDevelopmentRelease(): Promise<void> {
+    const response = await fetch(
+      `https://api.github.com/repos/${RELEASE_REPOSITORY}/releases/latest`,
+      {
+        signal: AbortSignal.timeout(10000),
+        headers: { Accept: 'application/vnd.github+json' }
+      }
+    );
+    if (!response.ok) throw new Error(`Could not check app updates (HTTP ${response.status}).`);
+    const release = (await response.json()) as { tag_name?: unknown };
+    const version =
+      typeof release?.tag_name === 'string'
+        ? /^v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1]
+        : undefined;
+    if (!version) throw new Error('The app release has an invalid version.');
+    this.setState({
+      status: isVersionGreater(version, app.getVersion()) ? 'available' : 'not_available',
+      checkedAt: this.now().toISOString(),
+      updateInfo: { version }
+    });
   }
 
   private getUnavailableReason(): string | null {

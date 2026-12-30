@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { EventEmitter } from 'events';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings, SettingsUpdate } from '@shared/types';
 import type { SettingsService } from '@main/services/settingsService';
 import {
@@ -15,6 +15,7 @@ import {
 vi.mock('electron', () => ({
   app: {
     isPackaged: true,
+    getVersion: () => '1.2.3',
     getPath: () => '/tmp/cosmo-user-data'
   },
   webContents: {
@@ -100,6 +101,7 @@ function createService({
   settings = {},
   updater = new FakeUpdater(),
   isPackaged = true,
+  allowDevelopmentChecks = false,
   isMediaBusy = false,
   now = new Date('2026-04-19T10:00:00.000Z'),
   platform = 'linux',
@@ -109,6 +111,7 @@ function createService({
   settings?: Partial<AppSettings>;
   updater?: FakeUpdater;
   isPackaged?: boolean;
+  allowDevelopmentChecks?: boolean;
   isMediaBusy?: boolean;
   now?: Date;
   platform?: NodeJS.Platform;
@@ -119,6 +122,7 @@ function createService({
   const service = new UpdateService(settingsService, {
     updater,
     isPackaged: () => isPackaged,
+    allowDevelopmentChecks,
     isMediaBusy: () => isMediaBusy,
     now: () => now,
     platform,
@@ -132,6 +136,8 @@ function createService({
 beforeEach(() => {
   vi.clearAllMocks();
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('getReleasePageUrl', () => {
   it('builds the GitHub tag URL for a version', () => {
@@ -215,6 +221,59 @@ describe('UpdateService', () => {
     expect(result.ok).toBe(true);
     expect(service.getState().status).toBe('unavailable');
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['v1.10.0', 'available'],
+    ['v1.2.3', 'not_available'],
+    ['v1.0.1', 'not_available']
+  ])(
+    'checks stable releases in V2 development without running the installer (%s)',
+    async (tag, status) => {
+      const fetchRelease = vi.fn(async () => Response.json({ tag_name: tag }));
+      vi.stubGlobal('fetch', fetchRelease);
+      const { service, updater } = createService({
+        isPackaged: false,
+        allowDevelopmentChecks: true
+      });
+      const states: string[] = [];
+      service.onStateChange((state) => states.push(state.status));
+      const result = await service.checkNow();
+      expect(result).toMatchObject({
+        ok: true,
+        data: { status, updateInfo: { version: tag.slice(1) } }
+      });
+      expect(states).toEqual(['checking', status]);
+      expect(fetchRelease).toHaveBeenCalledWith(
+        'https://api.github.com/repos/seckinaktunc/cosmo-downloader/releases/latest',
+        expect.anything()
+      );
+      expect(updater.checkForUpdates).not.toHaveBeenCalled();
+      expect((await service.download()).ok).toBe(false);
+      expect((await service.retryDownload()).ok).toBe(false);
+      expect(service.install().ok).toBe(false);
+      expect(updater.downloadUpdate).not.toHaveBeenCalled();
+      expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not mistake a failed or malformed release lookup for a current version', async () => {
+    const fetchRelease = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ tag_name: 'not-a-version' }));
+    vi.stubGlobal('fetch', fetchRelease);
+    const { service } = createService({ isPackaged: false, allowDevelopmentChecks: true });
+    expect((await service.checkNow()).ok).toBe(false);
+    expect(service.getState().error).toContain('503');
+    expect((await service.checkNow()).ok).toBe(false);
+    expect(service.getState().status).toBe('error');
+  });
+
+  it('uses the configured updater for a packaged build even if dev checks are enabled', async () => {
+    const { service, updater } = createService({ allowDevelopmentChecks: true });
+    await service.checkNow();
+    expect(updater.checkForUpdates).toHaveBeenCalledOnce();
   });
 
   it('returns early when automaticUpdates is off without invoking the updater', async () => {
