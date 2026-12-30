@@ -129,7 +129,9 @@ function createService({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  profile = mkdtempSync(join(tmpdir(), 'cosmo-update-profile-'));
+  // Simulated Linux paths start with /, which Windows resolves on the working drive.
+  const root = process.platform === 'win32' ? process.cwd() : tmpdir();
+  profile = mkdtempSync(join(root, 'cosmo-update-profile-'));
 });
 
 afterEach(() => {

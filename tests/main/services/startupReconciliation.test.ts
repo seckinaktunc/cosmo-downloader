@@ -15,7 +15,9 @@ const entry = (target: string): string =>
   `[Desktop Entry]\nType=Application\nName=Cosmo Downloader\nExec="${target}"\nTerminal=false\n`;
 
 beforeEach(async () => {
-  profile = await mkdtemp(join(tmpdir(), 'cosmo-startup-'));
+  // Simulated Linux paths start with /, which Windows resolves on the working drive.
+  const root = process.platform === 'win32' ? process.cwd() : tmpdir();
+  profile = await mkdtemp(join(root, 'cosmo-startup-'));
   file = join(profile, 'autostart', 'cosmo-test.desktop');
   await mkdir(dirname(file));
   vi.stubGlobal('process', { ...process, platform: 'linux' });
