@@ -168,8 +168,28 @@ export type ScrubPreviewStoryboard = {
   fragments: ScrubPreviewFragment[];
 };
 
+export type PlaylistEntry = {
+  /** Unique within this playlist, including repeated tracks. */
+  id: string;
+  title: string;
+  url: string;
+  thumbnail?: string;
+  duration?: number;
+  uploader?: string;
+  unavailable?: boolean;
+};
+
 export type VideoMetadata = {
+  mediaId?: string;
+  uploadDate?: string;
+  playlistTitle?: string;
+  playlistIndex?: number;
   requestId: string;
+  /** The preview log stays with this media even after its history row becomes a download. */
+  fetchLogPath?: string;
+  playlist?: { entries: PlaylistEntry[] };
+  /** A lightweight queued entry that still needs its own stream metadata. */
+  playlistEntry?: boolean;
   fetchedAt?: string;
   url: string;
   webpageUrl?: string;
@@ -214,6 +234,7 @@ export type FetchMetadataRequest = {
   url: string;
   settings: AppSettings;
   forceRefresh?: boolean;
+  allowPlaylist?: boolean;
 };
 
 export type FetchScrubPreviewFragmentRequest = {
