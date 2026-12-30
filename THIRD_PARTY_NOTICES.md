@@ -14,7 +14,7 @@ media tools as separate executables.
 | yt-dlp                                  | [2026.12.12](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12)                                  | Source: Unlicense. The bundled PyInstaller executables contain GPLv3+ code and are distributed under GPLv3+.                                                                        |
 | Deno                                    | [2.9.8](https://github.com/denoland/deno/releases/tag/v2.9.8)                                           | MIT, with additional notices for included dependencies.                                                                                                                             |
 | FFmpeg and ffprobe, Windows             | [9.1, Gyan essentials](https://github.com/GyanD/codexffmpeg/releases/tag/9.1)                           | GPLv3-enabled static builds. Windows ARM64 currently uses the x64 media executables through Windows emulation and a native ARM64 Deno runtime.                                      |
-| FFmpeg and ffprobe, Linux               | [9.0 release branch, FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/latest) | GPL-enabled static builds for x64 / ARM64. This is the newest release branch supplied by this provider at review time; its rolling builds can include fixes after a tagged release. |
+| FFmpeg and ffprobe, Linux               | [9.1-69-g8cae55430e, FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-30-12-43) | GPL-enabled static builds for x64 / ARM64. |
 | FFmpeg and ffprobe, macOS Intel         | [9.1, evermeet](https://evermeet.cx/ffmpeg/)                                                            | GPLv3-enabled static builds.                                                                                                                                                        |
 | FFmpeg and ffprobe, macOS Apple Silicon | [9.1, OSXExperts](https://www.osxexperts.net/)                                                          | GPL-enabled static builds; retain the notices and configuration supplied by the provider.                                                                                           |
 
@@ -25,8 +25,11 @@ official standalone executables.
 
 The checked-in [license texts](resources/licenses/) include yt-dlp's Unlicense,
 its complete upstream `THIRD_PARTY_LICENSES.txt`, Deno's MIT license, and GPLv3.
-Archive-provided license, copyright, notice, author, and README files are retained
-by the binary downloader under `resources/bin/<platform-arch>/licenses/`.
+Archive-provided license, copyright, notice, author and README files from
+verified archives are retained under `resources/bin/<platform-arch>/licenses/`.
+The Apple Silicon provider publishes checksums for the individual executables.
+The downloader extracts and verifies those files alone. Review the provider's
+source and redistribution conditions separately before shipping.
 Electron-builder copies these into the corresponding installed `resources/bin/`
 directory and copies the project license and shared notices into
 `resources/licenses/` (`Contents/Resources/` inside a macOS app).
@@ -61,9 +64,8 @@ information matching the actual binaries you distribute:
 
 - Windows: [Gyan build information](https://www.gyan.dev/ffmpeg/builds/) and the
   [9.1 release](https://github.com/GyanD/codexffmpeg/releases/tag/9.1).
-- Linux: [FFmpeg-Builds build scripts and dependency recipes](https://github.com/FFmpeg-Builds/FFmpeg-Builds).
-  Record the downloaded rolling build's version/configuration; the `latest` URL
-  can change without a filename change.
+- Linux uses [FFmpeg revision 8cae55430e](https://github.com/FFmpeg/FFmpeg/tree/8cae55430ea92043a11c43772bb6b8c47d2a6fde)
+  and the [dated build scripts and dependency recipes](https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/f9657781b2b015692f7de1cbb54cb5a8301eb323).
 - macOS Intel: [evermeet build and source information](https://evermeet.cx/ffmpeg/).
 - macOS Apple Silicon: [OSXExperts build instructions and source link](https://www.osxexperts.net/).
 
@@ -79,3 +81,9 @@ moving source branch alone is not a replacement for that obligation. See the
 [GPLv3 text](resources/licenses/GPL-3.0.txt) and
 [FFmpeg licensing information](https://ffmpeg.org/legal.html). Updating these
 notices does not itself create or host a source distribution for a public release.
+
+The downloader records the artifact URLs, pre-signing executable SHA-256
+checksums, available input checksums and source references in
+`resources/bin/<platform-arch>/binary-provenance.json`. Keep the relevant
+record with each package. The [binary verification procedure](docs/BINARY_PROVENANCE.md)
+describes the release evidence and outstanding source review.

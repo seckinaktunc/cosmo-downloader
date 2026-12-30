@@ -1,0 +1,53 @@
+{
+  "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe": {
+    "sha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+  },
+  "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux": {
+    "sha256": "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a"
+  },
+  "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux_aarch64": {
+    "sha256": "13bfe554bc33a4c476a57f95484ddc3003a67d57381002ce2193005b84cbb81a"
+  },
+  "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos": {
+    "sha256": "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619"
+  },
+  "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-apple-darwin.zip": {
+    "sha256": "9f0bf660393da2eaff044cdc7444cb08c73f235849b61d224d825a194ce7c98e"
+  },
+  "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-pc-windows-msvc.zip": {
+    "sha256": "b413b92b735b50c198e8fe3b85af1aa50e29d5f72e229aab701d132286e14cef"
+  },
+  "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-unknown-linux-gnu.zip": {
+    "sha256": "d49596c20b9788cf8f5d8ddf644103d4bde56ed239753f0bdb92ba9361d51905"
+  },
+  "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-apple-darwin.zip": {
+    "sha256": "4b2f5edd2639b7470f034238b321d7002d8dfb4726d8558f52c17afac370eb2c"
+  },
+  "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip": {
+    "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf"
+  },
+  "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-unknown-linux-gnu.zip": {
+    "sha256": "e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609"
+  },
+  "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip": {
+    "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+  },
+  "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-n9.1-69-g8cae55430e-linux64-gpl-9.1.tar.xz": {
+    "sha256": "a4709c46df2f379c5b68270acc4646996ef55677ba2562d38f3d739913cd18ff"
+  },
+  "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-n9.1-69-g8cae55430e-linuxarm64-gpl-9.1.tar.xz": {
+    "sha256": "15e92fd67ac25d9eead2eeb9169b9652322c1393df8041b234e9317329e4ad98"
+  },
+  "https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip": {
+    "sha256": "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a"
+  },
+  "https://evermeet.cx/ffmpeg/ffprobe-9.1.zip": {
+    "sha256": "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918"
+  },
+  "https://www.osxexperts.net/ffmpeg91arm.zip": {
+    "executableSha256": "f3cc9de031a39020b7285a62667b951949a0377483b7cbf708c7126234fda34f"
+  },
+  "https://www.osxexperts.net/ffprobe91arm.zip": {
+    "executableSha256": "a663dbfafcd144f441834bc4af50077ccb969b635775612e5eddb6574f2caed0"
+  }
+}

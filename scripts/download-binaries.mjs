@@ -11,11 +11,12 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  statSync,
+  lstatSync,
   writeFileSync
 } from 'node:fs';
 import { chmod, mkdtemp } from 'node:fs/promises';
 import { get } from 'node:https';
+import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -39,11 +40,12 @@ const ytdlpBase = `https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VE
 const denoBase = `https://github.com/denoland/deno/releases/download/v${DENO_VERSION}`;
 const gyanArchiveName = `ffmpeg-${FFMPEG_VERSION}-essentials_build.zip`;
 const gyanReleaseEssentials = `https://github.com/GyanD/codexffmpeg/releases/download/${FFMPEG_VERSION}/${gyanArchiveName}`;
-const linuxFfmpegBase = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest';
+const linuxFfmpegBase =
+  'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43';
 const evermeetBase = 'https://evermeet.cx/ffmpeg';
 const osxExpertsBase = 'https://www.osxexperts.net';
 
-const platforms = {
+export const platforms = {
   'win32-x64': {
     ytDlp: { url: `${ytdlpBase}/yt-dlp.exe`, output: 'yt-dlp.exe' },
     deno: {
@@ -100,13 +102,13 @@ const platforms = {
     },
     ffmpeg: [
       {
-        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-latest-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-69-g8cae55430e-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
         archiveName: `ffmpeg-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
         binary: 'ffmpeg',
         sourcePath: 'bin/ffmpeg'
       },
       {
-        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-latest-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-69-g8cae55430e-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
         archiveName: `ffmpeg-linux64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
         binary: 'ffprobe',
         sourcePath: 'bin/ffprobe'
@@ -123,13 +125,13 @@ const platforms = {
     },
     ffmpeg: [
       {
-        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-latest-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-69-g8cae55430e-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
         archiveName: `ffmpeg-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
         binary: 'ffmpeg',
         sourcePath: 'bin/ffmpeg'
       },
       {
-        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-latest-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
+        url: `${linuxFfmpegBase}/ffmpeg-n${LINUX_FFMPEG_BRANCH}-69-g8cae55430e-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
         archiveName: `ffmpeg-linuxarm64-gpl-${LINUX_FFMPEG_BRANCH}.tar.xz`,
         binary: 'ffprobe',
         sourcePath: 'bin/ffprobe'
@@ -180,12 +182,56 @@ const platforms = {
   }
 };
 
-function isExistingBinary(filePath) {
-  return existsSync(filePath) && statSync(filePath).isFile() && statSync(filePath).size > 0;
+const digests = JSON.parse(readFileSync(join(root, 'scripts', 'binary-digests.json'), 'utf8'));
+const digestPattern = /^[a-f0-9]{64}$/;
+
+export function expectedDigests(url) {
+  const pins = digests[url];
+  if (!pins || !digestPattern.test(pins.sha256 ?? pins.executableSha256)) {
+    throw new Error(
+      'Missing reviewed SHA-256 for ' + url + '. Update scripts/binary-digests.json.'
+    );
+  }
+  return pins;
 }
 
+export function fileDigest(filePath) {
+  const stat = lstatSync(filePath);
+  if (!stat.isFile() || !stat.size) throw new Error('Expected a nonempty regular file.');
+  const descriptor = openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    const hash = createHash('sha256');
+    let count;
+    while ((count = readSync(descriptor, buffer, 0, buffer.length, null)) > 0)
+      hash.update(buffer.subarray(0, count));
+    return hash.digest('hex');
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+export function verifyDigest(filePath, expected) {
+  if (!digestPattern.test(expected) || fileDigest(filePath) !== expected)
+    throw new Error('SHA-256 mismatch for ' + basename(filePath));
+}
+
+// Local cache metadata is a receipt for an earlier verified extraction. CI always
+// starts from the reviewed input digests instead of trusting a previous receipt.
 export function isCachedBinary(filePath, url, cachedDownloads, force = false) {
-  return !force && cachedDownloads[basename(filePath)] === url && isExistingBinary(filePath);
+  const receipt = cachedDownloads[basename(filePath)];
+  if (force || !receipt || receipt.url !== url || !existsSync(filePath)) return false;
+  const pins = expectedDigests(url);
+  if (receipt.inputSha256 !== pins.sha256 || !digestPattern.test(receipt.executableSha256))
+    return false;
+  const expected =
+    pins.executableSha256 ?? (receipt.archive ? receipt.executableSha256 : pins.sha256);
+  try {
+    verifyDigest(filePath, expected);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function readDownloadCache(cachePath) {
@@ -230,17 +276,22 @@ function downloadOnce(url, destination, redirectsRemaining = MAX_REDIRECTS) {
       ) {
         response.resume();
         if (redirectsRemaining === 0) {
-          reject(new Error(`Too many redirects downloading ${url}`));
+          reject(new Error(`Too many redirects downloading ${new URL(url).origin}`));
           return;
         }
-        const redirectUrl = new URL(response.headers.location, url).toString();
+        const target = new URL(response.headers.location, url);
+        if (target.protocol !== 'https:' || target.username || target.password) {
+          reject(new Error('Refusing insecure artifact redirect.'));
+          return;
+        }
+        const redirectUrl = target.href;
         downloadOnce(redirectUrl, destination, redirectsRemaining - 1).then(resolve, reject);
         return;
       }
 
       if (response.statusCode !== 200) {
         response.resume();
-        reject(new Error(`Failed to download ${url}: HTTP ${response.statusCode}`));
+        reject(new Error(`Failed to download ${new URL(url).origin}: HTTP ${response.statusCode}`));
         return;
       }
 
@@ -249,7 +300,9 @@ function downloadOnce(url, destination, redirectsRemaining = MAX_REDIRECTS) {
 
     request.setTimeout(DOWNLOAD_TIMEOUT_MS, () => {
       request.destroy(
-        new Error(`Timed out downloading ${url} after ${DOWNLOAD_TIMEOUT_MS / 1000} seconds.`)
+        new Error(
+          `Timed out downloading ${new URL(url).origin} after ${DOWNLOAD_TIMEOUT_MS / 1000} seconds.`
+        )
       );
     });
     request.on('error', reject);
@@ -359,26 +412,6 @@ function moveFile(source, destination) {
  * On Windows, some `tar` builds mis-parse paths like `C:\...` ("Cannot connect to C: resolve failed").
  * PowerShell's Expand-Archive is reliable for .zip without extra tools.
  */
-function extractZipWindows(archivePath, destDir) {
-  return spawnSync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      'Expand-Archive -LiteralPath $env:COSMO_ARCHIVE_PATH -DestinationPath $env:COSMO_DEST_DIR -Force'
-    ],
-    {
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        COSMO_ARCHIVE_PATH: archivePath,
-        COSMO_DEST_DIR: destDir
-      }
-    }
-  );
-}
-
 export function getArchiveExtractionInvocation(archivePath, destDir, platform = process.platform) {
   const isZip = archivePath.toLowerCase().endsWith('.zip');
 
@@ -458,28 +491,53 @@ function pathForSystemTar(absolutePath) {
   return absolutePath;
 }
 
-async function extractArchive(archivePath, binaryName, destination, sourcePath, noticesDir) {
-  const tempDir = await mkdtemp(join(tmpdir(), 'cosmo-bin-'));
-  const invocation = getArchiveExtractionInvocation(archivePath, tempDir);
-  const result =
-    invocation.command === 'powershell.exe'
-      ? extractZipWindows(archivePath, tempDir)
-      : spawnSync(invocation.command, invocation.args, {
-          stdio: 'inherit',
-          env: invocation.env
-        });
-  if (result.status !== 0) {
-    throw new Error(
-      `Failed to extract ${basename(archivePath)} using ${invocation.errorTool}. Install the required archive tool or extract it manually.`
-    );
+// OSXExperts publishes executable hashes only. Extract just the requested ZIP
+// member into an owned temporary directory, then check it before installation.
+function extractSingleMember(archivePath, tempDir, binary) {
+  if (process.platform !== 'win32') {
+    return spawnSync('unzip', ['-q', '-j', archivePath, binary, '-d', tempDir], {
+      stdio: 'inherit'
+    });
   }
-
-  try {
-    const binaryPath = findBinary(tempDir, binaryName, sourcePath);
-    if (!binaryPath) {
-      throw new Error(`Could not find ${binaryName} inside ${basename(archivePath)}.`);
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '$zip = [IO.Compression.ZipFile]::OpenRead($env:COSMO_ARCHIVE_PATH)',
+    'try { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($env:COSMO_BINARY), $env:COSMO_TARGET) } finally { $zip.Dispose() }'
+  ].join('; ');
+  return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    stdio: 'inherit',
+    windowsHide: true,
+    env: {
+      ...process.env,
+      COSMO_ARCHIVE_PATH: archivePath,
+      COSMO_TARGET: join(tempDir, binary),
+      COSMO_BINARY: binary
     }
+  });
+}
 
+async function extractArchive(archivePath, asset, destination, noticesDir) {
+  const tempDir = await mkdtemp(join(tmpdir(), 'cosmo-bin-'));
+  const { binary, sourcePath, url } = asset;
+  try {
+    const pins = expectedDigests(url);
+    const invocation = getArchiveExtractionInvocation(archivePath, tempDir);
+    const result = pins.sha256
+      ? spawnSync(invocation.command, invocation.args, {
+          stdio: 'inherit',
+          env: invocation.env,
+          windowsHide: true
+        })
+      : extractSingleMember(archivePath, tempDir, binary);
+    if (result.status !== 0)
+      throw new Error(
+        'Failed to extract ' + basename(archivePath) + '. Check the archive tool and file.'
+      );
+    const binaryPath = findBinary(tempDir, binary, sourcePath);
+    if (!binaryPath)
+      throw new Error('Could not find ' + binary + ' inside ' + basename(archivePath));
+    if (pins.executableSha256) verifyDigest(binaryPath, pins.executableSha256);
     copyArchiveNotices(tempDir, noticesDir);
     moveFile(binaryPath, destination);
   } finally {
@@ -487,96 +545,123 @@ async function extractArchive(archivePath, binaryName, destination, sourcePath, 
   }
 }
 
-function archivePathForAsset(targetDir, asset) {
-  return join(targetDir, asset.archiveName ?? basename(asset.url));
+function writeRecord(file, contents) {
+  const temporary = file + '.tmp';
+  writeFileSync(temporary, JSON.stringify(contents, null, 2) + '\n');
+  renameSync(temporary, file);
+}
+
+export function sourceFor(tool, platformKey) {
+  switch (tool) {
+    case 'yt-dlp':
+      return {
+        version: YTDLP_VERSION,
+        license: 'GPL-3.0-or-later',
+        source: 'https://github.com/yt-dlp/yt-dlp/tree/' + YTDLP_VERSION
+      };
+    case 'deno':
+      return {
+        version: DENO_VERSION,
+        license: 'MIT and bundled notices',
+        source: 'https://github.com/denoland/deno/tree/v' + DENO_VERSION
+      };
+    default:
+      if (platformKey.startsWith('linux-'))
+        return {
+          version: LINUX_FFMPEG_BRANCH + '-69-g8cae55430e',
+          license: 'GPL-enabled',
+          source: 'https://github.com/FFmpeg/FFmpeg/tree/8cae55430ea92043a11c43772bb6b8c47d2a6fde',
+          build:
+            'https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/f9657781b2b015692f7de1cbb54cb5a8301eb323'
+        };
+      return {
+        version: FFMPEG_VERSION,
+        license: 'GPL-enabled',
+        source: 'https://github.com/FFmpeg/FFmpeg/tree/n' + FFMPEG_VERSION,
+        build: platformKey.startsWith('win32-')
+          ? 'https://github.com/GyanD/codexffmpeg/releases/tag/' + FFMPEG_VERSION
+          : platformKey === 'darwin-arm64'
+            ? osxExpertsBase
+            : evermeetBase + '/'
+      };
+  }
 }
 
 async function downloadPlatform(platformKey, force) {
+  if (!Object.hasOwn(platforms, platformKey))
+    throw new Error('No binary manifest exists for ' + platformKey + '.');
   const manifest = platforms[platformKey];
-  if (!manifest) {
-    throw new Error(`No binary manifest exists for ${platformKey}.`);
-  }
-
+  const assets = [manifest.ytDlp, manifest.deno, ...manifest.ffmpeg];
+  for (const asset of assets) expectedDigests(asset.url);
   const targetDir = join(resourcesDir, platformKey);
   mkdirSync(targetDir, { recursive: true });
-  const downloadedArchives = new Map();
   const cachePath = join(targetDir, '.downloads.json');
   const cachedDownloads = readDownloadCache(cachePath);
-  const updateCache = (output, url) => {
-    if (url) cachedDownloads[output] = url;
-    else delete cachedDownloads[output];
-    const temporaryPath = `${cachePath}.tmp`;
-    writeFileSync(temporaryPath, `${JSON.stringify(cachedDownloads, null, 2)}\n`);
-    renameSync(temporaryPath, cachePath);
-  };
-
-  const ytdlpPath = join(targetDir, manifest.ytDlp.output);
-  if (isCachedBinary(ytdlpPath, manifest.ytDlp.url, cachedDownloads, force)) {
-    console.log(`Using existing yt-dlp ${YTDLP_VERSION} for ${platformKey}`);
-  } else {
-    console.log(`Downloading yt-dlp ${YTDLP_VERSION} for ${platformKey}`);
-    updateCache(manifest.ytDlp.output, null);
-    const temporaryPath = `${ytdlpPath}.download`;
-    await download(manifest.ytDlp.url, temporaryPath);
-    moveFile(temporaryPath, ytdlpPath);
-    updateCache(manifest.ytDlp.output, manifest.ytDlp.url);
-  }
-  await chmod(ytdlpPath, 0o755);
-
-  const denoPath = join(targetDir, manifest.deno.output);
-  if (isCachedBinary(denoPath, manifest.deno.url, cachedDownloads, force)) {
-    console.log(`Using existing Deno ${DENO_VERSION} for ${platformKey}`);
-  } else {
-    console.log(`Downloading Deno ${DENO_VERSION} for ${platformKey}`);
-    updateCache(manifest.deno.output, null);
-    const archivePath = archivePathForAsset(targetDir, manifest.deno);
-    if (!downloadedArchives.has(manifest.deno.url)) {
-      await download(manifest.deno.url, archivePath, validateArchive);
-      downloadedArchives.set(manifest.deno.url, archivePath);
-    }
-    await extractArchive(
-      archivePath,
-      manifest.deno.binary,
-      denoPath,
-      manifest.deno.sourcePath,
-      join(targetDir, 'licenses', 'deno')
-    );
-    updateCache(manifest.deno.output, manifest.deno.url);
-  }
-  await chmod(denoPath, 0o755);
-
-  for (const asset of manifest.ffmpeg) {
-    const destination = join(targetDir, asset.binary);
-    if (isCachedBinary(destination, asset.url, cachedDownloads, force)) {
-      console.log(`Using existing ${asset.binary} for ${platformKey}`);
-      await chmod(destination, 0o755);
-      continue;
-    }
-
-    console.log(`Downloading ${asset.binary} for ${platformKey}`);
-    updateCache(asset.binary, null);
-    if (asset.direct) {
-      await download(asset.url, destination);
-    } else {
-      const archivePath = archivePathForAsset(targetDir, asset);
-      if (!downloadedArchives.has(asset.url)) {
-        await download(asset.url, archivePath, validateArchive);
-        downloadedArchives.set(asset.url, archivePath);
+  const archives = new Map();
+  const files = {};
+  try {
+    for (const asset of assets) {
+      const output = asset.output ?? asset.binary;
+      const destination = join(targetDir, output);
+      const { url, archiveName } = asset;
+      const { sha256 } = expectedDigests(url);
+      const tool = output.replace(/\.exe$/, '');
+      const reusable = isCachedBinary(destination, url, cachedDownloads, force);
+      if (!reusable) {
+        console.log('Downloading ' + output + ' for ' + platformKey);
+        const temporary = destination + '.download';
+        try {
+          if (archiveName) {
+            const archivePath = join(targetDir, archiveName);
+            if (!archives.has(url)) {
+              archives.set(url, archivePath);
+              await download(url, archivePath, (path) => {
+                if (sha256) verifyDigest(path, sha256);
+                validateArchive(path);
+              });
+            }
+            await extractArchive(
+              archivePath,
+              asset,
+              temporary,
+              join(targetDir, 'licenses', tool === 'deno' ? 'deno' : 'ffmpeg')
+            );
+          } else {
+            await download(url, temporary, (path) => verifyDigest(path, sha256));
+          }
+          const executableSha256 = fileDigest(temporary);
+          await chmod(temporary, 0o755);
+          renameSync(temporary, destination);
+          cachedDownloads[output] = {
+            url,
+            archive: archiveName,
+            inputSha256: sha256,
+            executableSha256
+          };
+          writeRecord(cachePath, cachedDownloads);
+        } finally {
+          rmSync(temporary, { force: true });
+        }
+      } else {
+        console.log('Using verified ' + output + ' for ' + platformKey);
+        await chmod(destination, 0o755);
       }
-      await extractArchive(
-        archivePath,
-        asset.binary,
-        destination,
-        asset.sourcePath,
-        join(targetDir, 'licenses', 'ffmpeg')
-      );
+      files[output] = {
+        ...sourceFor(tool, platformKey),
+        url,
+        archive: archiveName,
+        inputSha256: sha256,
+        executableSha256: cachedDownloads[output].executableSha256
+      };
     }
-    updateCache(asset.binary, asset.url);
-    await chmod(destination, 0o755);
-  }
-
-  for (const archivePath of downloadedArchives.values()) {
-    rmSync(archivePath, { force: true });
+    writeRecord(join(targetDir, 'binary-provenance.json'), {
+      platform: platformKey,
+      digestAlgorithm: 'SHA-256',
+      stage: 'before platform signing',
+      files
+    });
+  } finally {
+    for (const archivePath of archives.values()) rmSync(archivePath, { force: true });
   }
 }
 
@@ -584,7 +669,7 @@ export async function downloadRequestedPlatforms(args = process.argv.slice(2)) {
   const requestedPlatforms = resolveRequestedPlatforms(args);
 
   for (const platformKey of requestedPlatforms) {
-    await downloadPlatform(platformKey, args.includes('--force'));
+    await downloadPlatform(platformKey, args.includes('--force') || process.env.CI === 'true');
   }
 }
 

@@ -4,9 +4,14 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   copyArchiveNotices,
+  expectedDigests,
+  fileDigest,
   getArchiveExtractionInvocation,
   isArchiveSignatureValid,
   isCachedBinary,
+  platforms,
+  sourceFor,
+  verifyDigest,
   resolveRequestedPlatforms
 } from '../../scripts/download-binaries.mjs';
 
@@ -37,13 +42,24 @@ describe('isCachedBinary', () => {
     ).toBe(false);
   });
 
-  it('reuses a recorded binary and supports forcing a refresh of a rolling URL', () => {
+  it('reuses a verified extraction and refreshes altered bytes, old receipts or a forced download', () => {
     const binary = join(temporaryDirectory(), 'ffmpeg');
-    const url = 'https://example.com/latest/ffmpeg';
+    const { url, archiveName } = platforms['linux-x64'].ffmpeg[0];
     writeFileSync(binary, 'binary');
-
-    expect(isCachedBinary(binary, url, { ffmpeg: url })).toBe(true);
-    expect(isCachedBinary(binary, url, { ffmpeg: url }, true)).toBe(false);
+    const receipt = {
+      url,
+      archive: archiveName,
+      inputSha256: expectedDigests(url).sha256,
+      executableSha256: fileDigest(binary)
+    };
+    expect(isCachedBinary(binary, url, { ffmpeg: receipt })).toBe(true);
+    expect(isCachedBinary(binary, url, { ffmpeg: receipt }, true)).toBe(false);
+    expect(isCachedBinary(binary, url, { ffmpeg: url })).toBe(false);
+    expect(
+      isCachedBinary(binary, url, { ffmpeg: { ...receipt, inputSha256: 'a'.repeat(64) } })
+    ).toBe(false);
+    writeFileSync(binary, 'modified');
+    expect(isCachedBinary(binary, url, { ffmpeg: receipt })).toBe(false);
   });
 
   it('refreshes missing or empty files even when the URL is recorded', () => {
@@ -53,6 +69,53 @@ describe('isCachedBinary', () => {
     expect(isCachedBinary(binary, url, { deno: url })).toBe(false);
     writeFileSync(binary, '');
     expect(isCachedBinary(binary, url, { deno: url })).toBe(false);
+  });
+});
+
+describe('binary provenance', () => {
+  it('pins every declared input and rejects unknown archive identities', () => {
+    for (const [platform, tools] of Object.entries(platforms)) {
+      for (const asset of [tools.ytDlp, tools.deno, ...tools.ffmpeg]) {
+        expect(asset.url).not.toContain('/latest/');
+        const pins = expectedDigests(asset.url);
+        expect(pins.sha256 ?? pins.executableSha256).toMatch(/^[0-9a-f]{64}$/);
+        const tool = (asset.output ?? asset.binary).replace(/\.exe$/, '');
+        expect(sourceFor(tool, platform)).toMatchObject({
+          source: expect.stringMatching(/^https:/),
+          license: expect.any(String),
+          version: expect.any(String)
+        });
+      }
+    }
+    expect(() => expectedDigests('https://example.com/missing')).toThrow(
+      'Missing reviewed SHA-256'
+    );
+  });
+
+  it('checks archive bytes against a known SHA-256 and fails closed on missing or changed content', () => {
+    const file = join(temporaryDirectory(), 'sample.zip');
+    writeFileSync(file, 'abc');
+    const digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+    expect(() => verifyDigest(file, digest)).not.toThrow();
+    expect(() => verifyDigest(file, undefined)).toThrow('SHA-256 mismatch');
+    writeFileSync(file, 'abd');
+    expect(() => verifyDigest(file, digest)).toThrow('SHA-256 mismatch');
+  });
+
+  it('requires the reviewed executable digest for direct and Apple Silicon archives', () => {
+    const file = join(temporaryDirectory(), 'fixture');
+    writeFileSync(file, 'changed executable');
+    const mac = platforms['darwin-arm64'];
+    for (const asset of [mac.ytDlp, ...mac.ffmpeg]) {
+      const { url, archiveName } = asset;
+      const receipt = {
+        url,
+        archive: archiveName,
+        inputSha256: expectedDigests(url).sha256,
+        executableSha256: fileDigest(file)
+      };
+      expect(isCachedBinary(file, url, { fixture: receipt })).toBe(false);
+    }
   });
 });
 
