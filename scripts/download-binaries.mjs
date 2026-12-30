@@ -420,7 +420,8 @@ function moveFile(source, destination) {
 
 /**
  * On Windows, some `tar` builds mis-parse paths like `C:\...` ("Cannot connect to C: resolve failed").
- * PowerShell's Expand-Archive is reliable for .zip without extra tools.
+ * Windows PowerShell can inherit an incompatible PowerShell 7 archive module on CI.
+ * Use the two-argument .NET API directly. Each extraction has a fresh directory.
  */
 export function getArchiveExtractionInvocation(archivePath, destDir, platform = process.platform) {
   const isZip = archivePath.toLowerCase().endsWith('.zip');
@@ -432,14 +433,18 @@ export function getArchiveExtractionInvocation(archivePath, destDir, platform = 
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Expand-Archive -LiteralPath $env:COSMO_ARCHIVE_PATH -DestinationPath $env:COSMO_DEST_DIR -Force'
+        [
+          "$ErrorActionPreference = 'Stop'",
+          'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+          '[IO.Compression.ZipFile]::ExtractToDirectory($env:COSMO_ARCHIVE_PATH, $env:COSMO_DEST_DIR)'
+        ].join('; ')
       ],
       env: {
         ...process.env,
         COSMO_ARCHIVE_PATH: archivePath,
         COSMO_DEST_DIR: destDir
       },
-      errorTool: 'PowerShell Expand-Archive'
+      errorTool: '.NET ZipFile'
     };
   }
 

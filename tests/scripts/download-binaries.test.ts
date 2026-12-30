@@ -177,19 +177,19 @@ describe('isArchiveSignatureValid', () => {
 });
 
 describe('getArchiveExtractionInvocation', () => {
-  it('uses PowerShell for zip extraction on Windows', () => {
+  it('extracts Windows ZIPs without loading the host PowerShell archive module', () => {
     const invocation = getArchiveExtractionInvocation('C:\\tmp\\deno.zip', 'C:\\tmp\\out', 'win32');
 
     expect(invocation.command).toBe('powershell.exe');
-    expect(invocation.args).toEqual(
-      expect.arrayContaining([
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Expand-Archive -LiteralPath $env:COSMO_ARCHIVE_PATH -DestinationPath $env:COSMO_DEST_DIR -Force'
-      ])
+    expect(invocation.args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-Command']);
+    expect(invocation.args[3]).toContain(
+      '[IO.Compression.ZipFile]::ExtractToDirectory($env:COSMO_ARCHIVE_PATH, $env:COSMO_DEST_DIR)'
     );
-    expect(invocation.errorTool).toBe('PowerShell Expand-Archive');
+    expect(invocation.env).toMatchObject({
+      COSMO_ARCHIVE_PATH: 'C:\\tmp\\deno.zip',
+      COSMO_DEST_DIR: 'C:\\tmp\\out'
+    });
+    expect(invocation.errorTool).toBe('.NET ZipFile');
   });
 
   it('uses unzip for zip extraction on Linux', () => {
