@@ -13,6 +13,7 @@ import { dirname, extname, join, parse } from 'path';
 import { randomUUID } from 'crypto';
 import { IPC_CHANNELS } from '../../shared/ipc';
 import type {
+  AppSettings,
   AudioCodec,
   DownloadLogAppend,
   DownloadProgress,
@@ -22,6 +23,7 @@ import type {
   VideoCodec
 } from '../../shared/types';
 import { isAudioOnlyFormat } from '../../shared/formatOptions';
+import { selectVideoStreams } from '../../shared/sourceFormats';
 import { formatTimecode, isTrimActive, normalizeTrimRange } from '../../shared/trim';
 import type { NormalizedTrimRange } from '../../shared/trim';
 import { APP_ICON } from '../appIdentity';
@@ -74,9 +76,36 @@ function getAudioEncoder(codec: AudioCodec, outputFormat: OutputFormat): string 
   return 'aac';
 }
 
-function getVideoEncoder(codec: VideoCodec, outputFormat: OutputFormat): string {
-  if (outputFormat === 'webm') return 'libvpx-vp9';
+type Encoding = AppSettings['gpuVideoEncoding'];
+
+async function selectEncoding(encoding: Encoding): Promise<Encoding> {
+  if (encoding !== 'auto') return encoding;
+  if (process.platform === 'darwin') return 'videotoolbox';
+
+  // A compiled-in FFmpeg encoder alone does not indicate that its device exists.
+  const info = (await app.getGPUInfo?.('basic').catch(() => undefined)) as
+    { gpuDevice?: Array<{ vendorId: number }> } | undefined;
+  const vendors = info?.gpuDevice?.map((device) => device.vendorId) ?? [];
+  if (vendors.includes(0x10de)) return 'nvenc';
+  if (process.platform === 'linux' && existsSync('/dev/dri/renderD128')) return 'vaapi';
+  if (vendors.includes(0x8086)) return 'qsv';
+  if (vendors.includes(0x1002)) return 'amf';
+  return 'cpu';
+}
+
+function getVideoEncoder(
+  codec: VideoCodec,
+  outputFormat: OutputFormat,
+  encoding: Encoding
+): string {
+  if (outputFormat === 'webm' && codec !== 'av1') codec = 'vp9';
   if (codec === 'prores') return 'prores_ks';
+  const prefix = codec === 'h265' ? 'hevc' : codec === 'auto' ? 'h264' : codec;
+  if (encoding === 'qsv' || encoding === 'vaapi') return `${prefix}_${encoding}`;
+  if (codec !== 'vp9') {
+    if (encoding === 'nvenc' || encoding === 'amf') return `${prefix}_${encoding}`;
+    if (encoding === 'videotoolbox' && codec !== 'av1') return `${prefix}_videotoolbox`;
+  }
   if (codec === 'av1') return 'libaom-av1';
   if (codec === 'vp9') return 'libvpx-vp9';
   if (codec === 'h265') return 'libx265';
@@ -230,12 +259,21 @@ export function buildFfmpegTranscodeArgs(
   request: DownloadStartRequest,
   inputPath: string,
   outputPath: string,
-  trimRange: NormalizedTrimRange | null = null
+  trimRange: NormalizedTrimRange | null = null,
+  encoding: Encoding = request.settings.gpuVideoEncoding
 ): string[] {
   const args = ['-hide_banner', '-y'];
-  appendFfmpegInputArgs(args, request, inputPath, trimRange, true);
+  const audioOnly = isAudioOnlyFormat(request.exportSettings.outputFormat);
+  const videoEncoder = getVideoEncoder(
+    request.exportSettings.videoCodec,
+    request.exportSettings.outputFormat,
+    encoding
+  );
+  const vaapi = !audioOnly && videoEncoder.endsWith('_vaapi');
+  if (vaapi) args.push('-vaapi_device', '/dev/dri/renderD128');
+  appendFfmpegInputArgs(args, request, inputPath, trimRange, !vaapi && encoding !== 'cpu');
 
-  if (isAudioOnlyFormat(request.exportSettings.outputFormat)) {
+  if (audioOnly) {
     args.push(
       '-vn',
       '-c:a',
@@ -243,10 +281,7 @@ export function buildFfmpegTranscodeArgs(
     );
   } else {
     args.push('-map', '0:v:0?', '-map', '0:a:0?');
-    const videoEncoder = getVideoEncoder(
-      request.exportSettings.videoCodec,
-      request.exportSettings.outputFormat
-    );
+    if (vaapi) args.push('-vf', 'format=nv12,hwupload');
     args.push('-c:v', videoEncoder);
     appendVideoEncoderOptions(args, videoEncoder);
     if (request.exportSettings.videoBitrate !== 'auto') {
@@ -264,7 +299,8 @@ export function buildFfmpegTranscodeArgs(
 
   if (
     request.exportSettings.frameRate !== 'auto' &&
-    !isAudioOnlyFormat(request.exportSettings.outputFormat)
+    !isAudioOnlyFormat(request.exportSettings.outputFormat) &&
+    selectVideoStreams(request.metadata, request.exportSettings).rateMode === 'convert'
   ) {
     args.push('-r', String(request.exportSettings.frameRate));
   }
@@ -660,7 +696,7 @@ export class DownloadService {
     });
   }
 
-  private runFfmpeg(
+  private async runFfmpeg(
     job: ActiveJob,
     ffmpegPath: string,
     inputPath: string,
@@ -668,18 +704,50 @@ export class DownloadService {
     request: DownloadStartRequest,
     options: FfmpegProcessingOptions
   ): Promise<void> {
-    let args: string[];
-    if (options.transcode) {
-      args = buildFfmpegTranscodeArgs(request, inputPath, outputPath, options.trimRange);
-    } else {
+    const duration = getTrimDurationSeconds(options.trimRange) ?? request.metadata.duration;
+    if (!options.transcode) {
       if (!options.trimRange) {
         throw new Error('FFmpeg stream-copy processing requires an active trim range.');
       }
-      args = buildFfmpegStreamCopyTrimArgs(request, inputPath, outputPath, options.trimRange);
+      const args = buildFfmpegStreamCopyTrimArgs(request, inputPath, outputPath, options.trimRange);
+      return this.executeFfmpeg(job, ffmpegPath, args, duration);
     }
-    const progressDurationSeconds =
-      getTrimDurationSeconds(options.trimRange) ?? request.metadata.duration;
 
+    const encoding = isAudioOnlyFormat(request.exportSettings.outputFormat)
+      ? 'cpu'
+      : await selectEncoding(request.settings.gpuVideoEncoding);
+    const args = buildFfmpegTranscodeArgs(
+      request,
+      inputPath,
+      outputPath,
+      options.trimRange,
+      encoding
+    );
+    const encoderIndex = args.indexOf('-c:v');
+    const encoder = encoderIndex >= 0 ? args[encoderIndex + 1] : undefined;
+    if (job.cancelled) throw new Error('Download cancelled.');
+    try {
+      await this.executeFfmpeg(job, ffmpegPath, args, duration);
+    } catch (error) {
+      if (job.cancelled || !encoding || !encoder?.endsWith(`_${encoding}`)) throw error;
+      job.appendLog?.(`\n${encoder} failed. Retrying with CPU encoding.\n`);
+      const fallback = buildFfmpegTranscodeArgs(
+        request,
+        inputPath,
+        outputPath,
+        options.trimRange,
+        'cpu'
+      );
+      await this.executeFfmpeg(job, ffmpegPath, fallback, duration);
+    }
+  }
+
+  private executeFfmpeg(
+    job: ActiveJob,
+    ffmpegPath: string,
+    args: string[],
+    progressDurationSeconds?: number
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
       job.appendLog?.(`\n[${new Date().toISOString()}] Process: ffmpeg\n\n`);
       const child = spawnProcess(ffmpegPath, args, {

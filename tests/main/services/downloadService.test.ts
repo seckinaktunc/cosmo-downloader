@@ -95,6 +95,67 @@ function request(
 }
 
 describe('buildFfmpegTranscodeArgs', () => {
+  it.each([
+    ['nvenc', 'h265', 'hevc_nvenc'],
+    ['amf', 'h264', 'h264_amf'],
+    ['qsv', 'av1', 'av1_qsv'],
+    ['videotoolbox', 'h265', 'hevc_videotoolbox'],
+    ['vaapi', 'h264', 'h264_vaapi'],
+    ['nvenc', 'prores', 'prores_ks'],
+    ['videotoolbox', 'av1', 'libaom-av1'],
+    ['cpu', 'h265', 'libx265']
+  ] as const)('maps %s with %s output to %s', (gpuVideoEncoding, videoCodec, encoder) => {
+    const args = buildFfmpegTranscodeArgs(
+      {
+        ...request({ videoCodec }),
+        settings: { ...settings, gpuVideoEncoding }
+      },
+      'input.mkv',
+      'output.mp4'
+    );
+    expect(args[args.indexOf('-c:v') + 1]).toBe(encoder);
+    if (gpuVideoEncoding === 'vaapi') {
+      expect(args).toContain('format=nv12,hwupload');
+      expect(args.indexOf('-vaapi_device')).toBeLessThan(args.indexOf('-i'));
+    }
+  });
+
+  it('selects an available high frame rate without forcing a frame-rate conversion', () => {
+    const highRate = request(
+      { resolution: 4320, frameRate: 119.88 },
+      {
+        formats: [
+          { id: 'other', extension: 'webm', height: 4320, fps: 30, videoCodec: 'vp9' },
+          { id: 'native', extension: 'mp4', height: 4320, fps: 119.88, videoCodec: 'avc1' }
+        ]
+      }
+    );
+    const plan = createDownloadPlan(highRate.metadata, highRate.exportSettings);
+    expect(plan.needsFfmpegTranscode).toBe(false);
+    expect(plan.formatSelector).toBe(
+      'bestvideo[height=4320][fps=119.88]+bestaudio/best[height=4320][fps=119.88]/bestvideo[height=4320][fps=119.88]'
+    );
+    highRate.exportSettings.videoBitrate = 20;
+    const args = buildFfmpegTranscodeArgs(highRate, 'input.mkv', 'output.mp4');
+    expect(args).not.toContain('-r');
+  });
+
+  it('avoids duplicating frames for a queued target above the source rate', () => {
+    const saved = request(
+      { resolution: 4320, frameRate: 120 },
+      {
+        formats: [
+          { id: 'lower', extension: 'mp4', height: 1080, fps: 120 },
+          { id: 'higher', extension: 'mp4', height: 4320, fps: 30 }
+        ]
+      }
+    );
+    const plan = createDownloadPlan(saved.metadata, saved.exportSettings);
+    expect(plan.needsFfmpegTranscode).toBe(false);
+    expect(plan.formatSelector).not.toContain('[fps=120]');
+    expect(buildFfmpegTranscodeArgs(saved, 'input.mkv', 'output.mp4')).not.toContain('-r');
+  });
+
   it('adds video bitrate for video outputs', () => {
     const args = buildFfmpegTranscodeArgs(request({ videoBitrate: 8 }), 'input.mkv', 'output.mp4');
 
