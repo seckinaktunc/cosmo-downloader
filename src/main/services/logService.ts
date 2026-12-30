@@ -1,5 +1,6 @@
-import { closeSync, openSync, readSync, realpathSync, statSync } from 'fs';
-import { lstat, readFile } from 'fs/promises';
+import { redactLog, MAX_LOG_ROW_BYTES } from './diagnostics';
+import { realpathSync, statSync } from 'fs';
+import { lstat, open, type FileHandle } from 'fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'path';
 import type {
   DownloadLogReadRequest,
@@ -105,11 +106,16 @@ function resolveLogFile(
   return ok({ logPath, file, size: stats.size, updatedAt: stats.mtime.toISOString() });
 }
 
-function readBytes(fd: number, start: number, end: number): Buffer {
+async function readBytes(fd: FileHandle, start: number, end: number): Promise<Buffer> {
   const buffer = Buffer.allocUnsafe(end - start);
   let offset = 0;
   while (offset < buffer.length) {
-    const bytes = readSync(fd, buffer, offset, buffer.length - offset, start + offset);
+    const { bytesRead: bytes } = await fd.read(
+      buffer,
+      offset,
+      buffer.length - offset,
+      start + offset
+    );
     if (!bytes) throw new Error('Log changed while reading.');
     offset += bytes;
   }
@@ -119,42 +125,53 @@ function readBytes(fd: number, start: number, end: number): Buffer {
 const CR = 13;
 const LF = 10;
 
-function readRows(fd: number, end: number, maxBytes: number): Buffer {
-  if (end <= maxBytes) return readBytes(fd, 0, end);
-
-  // Include one byte before the page to recognize an exact row boundary.
-  // Both CR and LF are single bytes that never occur inside a UTF-8 code point.
+async function rowStart(fd: FileHandle, end: number, maxBytes: number): Promise<number> {
+  if (end <= maxBytes) return 0;
   let start = end - maxBytes - 1;
-  const page = readBytes(fd, start, end);
-  const firstBreak = page.findIndex((byte) => byte === LF || byte === CR);
+  const page = await readBytes(fd, start, end);
+  const firstBreak = page.findIndex((byte) => byte === CR || byte === LF);
   if (firstBreak >= 0) {
     const crlf = page[firstBreak] === CR && page[firstBreak + 1] === LF;
     const firstRow = firstBreak + (crlf ? 2 : 1);
-    if (firstRow < page.length) return page.subarray(firstRow);
+    if (firstRow < page.length) return start + firstRow;
   }
-
-  // A single long row can exceed the page budget. Return it whole so the
-  // next cursor always moves back and copying the row needs no extra reads.
+  // Find a complete legacy row without ever allocating a row-sized buffer.
   while (start > 0) {
     const previous = Math.max(0, start - 64 * 1024);
-    const chunk = readBytes(fd, previous, start);
-    const lastBreak = Math.max(chunk.lastIndexOf(LF), chunk.lastIndexOf(CR));
-    if (lastBreak >= 0) return readBytes(fd, previous + lastBreak + 1, end);
+    const chunk = await readBytes(fd, previous, start);
+    const lastBreak = Math.max(chunk.lastIndexOf(CR), chunk.lastIndexOf(LF));
+    if (lastBreak >= 0) return previous + lastBreak + 1;
     start = previous;
   }
-  return readBytes(fd, 0, end);
+  return 0;
 }
 
-export function readDownloadLogTail(
+// Redact a whole row before taking a bounded tail, even for callers that
+// omit a cursor. Never let a partial URL or header cross the IPC boundary.
+async function readPage(
+  fd: FileHandle,
+  end: number,
+  limit: number
+): Promise<{ start: number; content: string }> {
+  const start = await rowStart(fd, end, limit);
+  if (end - start > MAX_LOG_ROW_BYTES) {
+    const tail = (await readBytes(fd, end - 2, end)).toString('utf8');
+    const separator = tail.match(/(?:\r\n|\r|\n)$/)?.[0] ?? '';
+    return { start, content: '[oversize log row omitted]' + separator };
+  }
+  return { start, content: redactLog((await readBytes(fd, start, end)).toString('utf8')) };
+}
+
+export async function readDownloadLogTail(
   logsDirectory: string,
   request: DownloadLogReadRequest
-): IpcResult<DownloadLogReadResult> {
+): Promise<IpcResult<DownloadLogReadResult>> {
   try {
     const resolved = resolveLogFile(logsDirectory, request);
     if (!resolved.ok) return resolved;
     const { logPath, file, updatedAt } = resolved.data;
     const paged = request.before !== undefined;
-    const committed = paged ? getCommittedLogSize(logPath) : undefined;
+    const committed = getCommittedLogSize(logPath);
     const size = committed ?? resolved.data.size;
     const end = request.before ?? size;
     if (!Number.isSafeInteger(end) || end < 0 || end > size) {
@@ -162,30 +179,35 @@ export function readDownloadLogTail(
     }
 
     const maxBytes = getRequestedByteCount(request.maxBytes);
-    let page: Buffer = Buffer.alloc(0);
+    let content = '';
+    let startOffset = 0;
     if (end > 0) {
-      const fd = openSync(file, 'r');
+      const fd = await open(file, 'r');
       try {
         if (end < size) {
-          const [last, next] = readBytes(fd, end - 1, end + 1);
+          const [last, next] = await readBytes(fd, end - 1, end + 1);
           if (last !== LF && (last !== CR || next === LF)) {
             return fail('VALIDATION_ERROR', 'Log page offset must be a row boundary.');
           }
         }
-        page = paged
-          ? readRows(fd, end, maxBytes)
-          : readBytes(fd, Math.max(0, end - maxBytes), end);
+        const page = await readPage(fd, end, maxBytes);
+        startOffset = page.start;
+        content = page.content;
+        if (!paged && end - startOffset > maxBytes) {
+          startOffset = end - maxBytes;
+          const bytes = Buffer.from(content);
+          if (bytes.length > maxBytes) content = bytes.subarray(-maxBytes).toString('utf8');
+        }
       } finally {
-        closeSync(fd);
+        await fd.close();
       }
     }
 
-    const startOffset = end - page.length;
     return ok({
       logPath,
-      content: page.toString('utf8'),
+      content,
       size,
-      bytesRead: page.length,
+      bytesRead: end - startOffset,
       truncated: startOffset > 0,
       startOffset,
       updatedAt
@@ -198,12 +220,27 @@ export function readDownloadLogTail(
 export async function copyDownloadLog(
   logsDirectory: string,
   request: DownloadLogRequest,
-  writeText: (content: string) => void
+  writeText: (content: string) => void | Promise<void>
 ): Promise<IpcResult<null>> {
   try {
     const resolved = resolveLogFile(logsDirectory, request);
     if (!resolved.ok) return resolved;
-    writeText(await readFile(resolved.data.file, 'utf8'));
+    // Electron's clipboard needs a single string. Retain only redacted
+    // pages, yielding between reads instead of parsing the entire file at once.
+    const { logPath, file, size } = resolved.data;
+    let end = getCommittedLogSize(logPath) ?? size;
+    const pages: string[] = [];
+    const fd = await open(file, 'r');
+    try {
+      while (end > 0) {
+        const page = await readPage(fd, end, DEFAULT_LOG_TAIL_BYTES);
+        pages.push(page.content);
+        end = page.start;
+      }
+    } finally {
+      await fd.close();
+    }
+    await writeText(pages.reverse().join(''));
     return ok(null);
   } catch {
     return fail('PROCESS_FAILED', 'Unable to copy the log file.');

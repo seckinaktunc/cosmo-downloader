@@ -36,8 +36,8 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-function read(before: number | null, maxBytes: number): DownloadLogReadResult {
-  const result = readDownloadLogTail(logsDirectory, { logPath, before, maxBytes });
+async function read(before: number | null, maxBytes: number): Promise<DownloadLogReadResult> {
+  const result = await readDownloadLogTail(logsDirectory, { logPath, before, maxBytes });
   if (!result.ok) throw new Error(result.error.message);
   return result.data;
 }
@@ -82,7 +82,7 @@ describe('paged log reads', () => {
     expect(await latestMediaLog(logsDirectory, [], [])).toBeNull();
   });
 
-  it('walks backwards through whole UTF-8 rows and preserves every line ending', () => {
+  it('walks backwards through whole UTF-8 rows and preserves every line ending', async () => {
     const rows = ['零\n', '\r\n', 'şğ🙂\r', '💾\r\n', 'last line'];
     const file = rows.join('');
     writeFileSync(logPath, file);
@@ -91,7 +91,7 @@ describe('paged log reads', () => {
       let before: number | null = null;
       let content = '';
       do {
-        const page = read(before, maxBytes);
+        const page = await read(before, maxBytes);
         const expectedEnd = before ?? Buffer.byteLength(file);
         expect(page.startOffset).toBeLessThan(expectedEnd);
         expect(page.bytesRead).toEqual(Buffer.byteLength(page.content));
@@ -105,32 +105,32 @@ describe('paged log reads', () => {
     }
   });
 
-  it('loads a row larger than the old tail limit without splitting it or skipping its neighbors', () => {
+  it('loads a row larger than the old tail limit without splitting it or skipping its neighbors', async () => {
     const longRow = '🔍'.repeat(90000) + '\n';
     writeFileSync(logPath, 'first\n' + longRow + 'end\n');
-    const newest = read(null, 1024);
+    const newest = await read(null, 1024);
     expect(newest.content).toBe('end\n');
-    const middle = read(newest.startOffset!, 1024);
+    const middle = await read(newest.startOffset!, 1024);
     expect(middle.content).toBe(longRow);
     expect(middle.startOffset).toBe(6);
-    expect(read(6, 1024)).toMatchObject({ content: 'first\n', startOffset: 0 });
+    expect(await read(6, 1024)).toMatchObject({ content: 'first\n', startOffset: 0 });
   });
 
-  it('keeps a page cursor stable when more rows arrive', () => {
+  it('keeps a page cursor stable when more rows arrive', async () => {
     writeFileSync(logPath, 'one\ntwo\n');
-    const newest = read(null, 4);
+    const newest = await read(null, 4);
     expect(newest).toMatchObject({ content: 'two\n', startOffset: 4, size: 8 });
     appendFileSync(logPath, 'three\n');
-    expect(read(newest.startOffset!, 4)).toMatchObject({ content: 'one\n', startOffset: 0 });
-    expect(read(0, 4)).toMatchObject({ content: '', startOffset: 0 });
+    expect(await read(newest.startOffset!, 4)).toMatchObject({ content: 'one\n', startOffset: 0 });
+    expect(await read(0, 4)).toMatchObject({ content: '', startOffset: 0 });
   });
 
-  it('handles empty files and rejects offsets inside a character, CRLF, or outside the file', () => {
+  it('handles empty files and rejects offsets inside a character, CRLF, or outside the file', async () => {
     writeFileSync(logPath, '');
-    expect(read(null, 4)).toMatchObject({ content: '', startOffset: 0, bytesRead: 0 });
+    expect(await read(null, 4)).toMatchObject({ content: '', startOffset: 0, bytesRead: 0 });
     writeFileSync(logPath, '📄\r\nend');
     for (const before of [-1, 1.5, 2, 5, 100, NaN]) {
-      expect(readDownloadLogTail(logsDirectory, { logPath, before })).toMatchObject({
+      expect(await readDownloadLogTail(logsDirectory, { logPath, before })).toMatchObject({
         ok: false,
         error: { code: 'VALIDATION_ERROR' }
       });
@@ -139,16 +139,17 @@ describe('paged log reads', () => {
 
   it('publishes exactly the complete rows visible to a concurrent read', async () => {
     const events: DownloadLogAppend[] = [];
-    const snapshots: DownloadLogReadResult[] = [];
+    const pending: Promise<DownloadLogReadResult>[] = [];
     const writer = createLogWriter(logPath, (append) => {
       events.push(append);
-      snapshots.push(read(null, 256));
+      pending.push(read(null, 256));
     });
-    expect(read(null, 256).content).toBe('');
+    expect((await read(null, 256)).content).toBe('');
     writer.append('α\nbet');
     writer.append('a\r');
     writer.append('\n猫\rnext');
     await writer.close();
+    const snapshots = await Promise.all(pending);
     expect(events.map((event) => event.lines)).toEqual([['α'], ['beta', '猫'], ['next']]);
     expect(snapshots.map((snapshot) => snapshot.content)).toEqual([
       'α\n',
@@ -170,14 +171,14 @@ describe('paged log reads', () => {
     const longRow = fragment.repeat(40);
     expect(events.map((event) => event.lines)).toEqual([[longRow]]);
     expect(events[0].endOffset).toBe(Buffer.byteLength(longRow) + 1);
-    expect(read(null, 1024).content).toBe(longRow + '\r');
+    expect((await read(null, 1024)).content).toBe(longRow + '\r');
   });
 
-  it('invalidates old offsets only when completion compacts a log', () => {
+  it('invalidates old offsets only when completion compacts a log', async () => {
     writeFileSync(logPath, 'start\ncosmo-download|1%\ncosmo-download|2%\nend\n');
-    expect(compactDownloadLogFile(logPath)).toBe(true);
-    expect(read(null, 128).content).toBe('start\ncosmo-download|2%\nend\n');
-    expect(compactDownloadLogFile(logPath)).toBe(false);
+    expect(await compactDownloadLogFile(logPath)).toBe(true);
+    expect((await read(null, 128)).content).toBe('start\ncosmo-download|2%\nend\n');
+    expect(await compactDownloadLogFile(logPath)).toBe(false);
   });
 });
 
@@ -185,7 +186,7 @@ describe('copyDownloadLog', () => {
   it('copies the entire file verbatim, including rows outside the loaded page', async () => {
     const content = 'α\r\n'.repeat(DEFAULT_LOG_TAIL_BYTES / 2) + 'end';
     writeFileSync(logPath, content);
-    expect(read(null, 1024).truncated).toBe(true);
+    expect((await read(null, 1024)).truncated).toBe(true);
     const copy = vi.fn();
     expect(await copyDownloadLog(logsDirectory, { logPath }, copy)).toEqual({
       ok: true,
@@ -205,7 +206,7 @@ describe('copyDownloadLog', () => {
       for (const base of [outside, link]) {
         const request = { logPath: join(base, 'other.log') };
         const invalid = { ok: false, error: { code: 'VALIDATION_ERROR' } };
-        expect(readDownloadLogTail(logsDirectory, request)).toMatchObject(invalid);
+        expect(await readDownloadLogTail(logsDirectory, request)).toMatchObject(invalid);
         expect(await copyDownloadLog(logsDirectory, request, copy)).toMatchObject(invalid);
       }
       expect(copy).not.toHaveBeenCalled();
