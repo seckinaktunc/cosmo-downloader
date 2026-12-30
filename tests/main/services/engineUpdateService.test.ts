@@ -69,7 +69,7 @@ beforeEach(async () => {
   const bin = join(resources, 'bin', platform);
   mkdirSync(bin, { recursive: true });
   for (const binary of ['yt-dlp', 'deno', 'ffmpeg'])
-    writeFileSync(join(bin, binary + suffix), 'bundled fixture');
+    writeFileSync(join(bin, binary + suffix), 'bundled fixture', { mode: 0o755 });
   bundled = join(bin, 'yt-dlp' + suffix);
   directory = join(root, 'engines', platform);
   vi.stubGlobal('fetch', request.mockReset());
@@ -127,6 +127,71 @@ describe('yt-dlp updates', () => {
     expect(existsSync(directory)).toBe(false);
   });
 
+  it('aborts a shared release request and blocks deferred and new installs at shutdown', async () => {
+    request.mockImplementationOnce((_url, options) => {
+      const signal = options!.signal!;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    });
+    const check = engine.check();
+    const install = engine.check(true);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    await engine.dispose();
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect((await check).status).toBe('error');
+    expect((await install).status).toBe('error');
+    expect((await engine.check(true)).status).toBe('error');
+    expect(request).toHaveBeenCalledOnce();
+    expect(existsSync(directory)).toBe(false);
+  });
+
+  it('cancels a redirected asset transfer and removes the unverified file', async () => {
+    request
+      .mockResolvedValueOnce(Response.json(release()))
+      .mockResolvedValueOnce(Response.redirect('https://release-assets.githubusercontent.com/1'))
+      .mockImplementationOnce((_url, options) => {
+        const signal = options!.signal!;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(payload.slice(0, 4)));
+            signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+          }
+        });
+        return Promise.resolve(new Response(body));
+      });
+    const install = engine.check(true);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    await engine.dispose();
+    expect(request.mock.calls[2][1]?.signal?.aborted).toBe(true);
+    expect((await install).status).toBe('error');
+    expect(probe).not.toHaveBeenCalled();
+    expect(readdirSync(directory)).toEqual([]);
+  });
+
+  it('waits for a cancelled probe to close and removes its staging folder before exiting', async () => {
+    mockRelease();
+    let close!: () => void;
+    probe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          close = () => resolve({ stdout: newer, stderr: '', exitCode: 0 });
+        })
+    );
+    const install = engine.check(true);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce());
+    const stopped = vi.fn();
+    const done = engine.dispose().then(stopped);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(probe.mock.calls[0][2]?.signal?.aborted).toBe(true);
+    expect(stopped).not.toHaveBeenCalled();
+    close();
+    await done;
+    expect((await install).status).toBe('error');
+    expect(readdirSync(directory)).toEqual([]);
+    expect(binaries.getPaths().ytdlp).toBe(bundled);
+  });
+
   it('only follows redirects to the official release asset service over HTTPS', async () => {
     request
       .mockResolvedValueOnce(Response.json(release()))
@@ -144,7 +209,7 @@ describe('yt-dlp updates', () => {
     expect(request).toHaveBeenLastCalledWith(cdn, expect.objectContaining({ redirect: 'error' }));
   });
 
-  it('shares concurrent checks, verifies the running version and restores it offline only for V2', async () => {
+  it('shares concurrent checks, verifies the running version and restores it offline for the active profile', async () => {
     mockRelease();
     const [auto, manual] = await Promise.all([engine.check(true), engine.check()]);
     expect(auto).toEqual({ status: 'updated', currentVersion: newer, latestVersion: newer });

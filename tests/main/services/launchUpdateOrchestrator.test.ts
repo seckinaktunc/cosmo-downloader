@@ -77,6 +77,23 @@ beforeEach(() => {
 });
 
 describe('runLaunchUpdateCheck', () => {
+  it.each([
+    { ok: true, data: { status: 'idle' } },
+    { ok: true, data: { status: 'unavailable' } },
+    { ok: false, error: { message: 'offline' } }
+  ])('does not wait for the timeout after a terminal result %j', async (result) => {
+    vi.useFakeTimers();
+    const env = createService();
+    env.checkOnLaunch.mockResolvedValueOnce(result);
+    const controller = runLaunchUpdateCheck({
+      updateService: env.service,
+      createSplash: createSplashStub
+    });
+    await expect(controller.promise).resolves.toBe('no-update');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(env.listeners.size).toBe(0);
+  });
+
   it('resolves no-update when checkOnLaunch returns unavailable', async () => {
     const env = createService();
     const splash = createSplashStub();

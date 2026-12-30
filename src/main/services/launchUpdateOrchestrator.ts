@@ -1,15 +1,12 @@
 import log from 'electron-log/main';
-import type { UpdateState } from '../../shared/types';
+import type { UpdateState, IpcResult } from '../../shared/types';
 
 export const CHECK_TIMEOUT_MS = 10_000;
 export const PROGRESS_STALL_MS = 30_000;
 export const ERROR_AUTO_CLOSE_DELAY_MS = 3_000;
 
 export type OrchestratorOutcome =
-  | 'no-update'
-  | 'continued-without-update'
-  | 'installing'
-  | 'failed';
+  'no-update' | 'continued-without-update' | 'installing' | 'failed';
 
 export type SplashHandle = {
   isDestroyed: () => boolean;
@@ -19,7 +16,7 @@ export type SplashHandle = {
 };
 
 export type UpdateServiceLike = {
-  checkOnLaunch: () => Promise<unknown>;
+  checkOnLaunch: () => Promise<IpcResult<UpdateState>>;
   download: () => Promise<{ ok: boolean }>;
   retryDownload: () => Promise<{ ok: boolean }>;
   install: () => { ok: boolean; error?: { message: string } };
@@ -176,6 +173,7 @@ export function runLaunchUpdateCheck(
       case 'downloaded':
         handleDownloaded();
         break;
+      case 'idle':
       case 'not_available':
       case 'unavailable':
         finish('no-update');
@@ -195,10 +193,20 @@ export function runLaunchUpdateCheck(
     finish('no-update');
   }, checkTimeoutMs);
 
-  void options.updateService.checkOnLaunch().catch((error) => {
-    log.error('[launch-update] checkOnLaunch threw:', error);
-    finish('no-update');
-  });
+  void options.updateService
+    .checkOnLaunch()
+    .then((result) => {
+      // An unavailable feed can return without publishing any state event.
+      if (
+        !splash &&
+        (!result.ok || ['idle', 'unavailable', 'not_available'].includes(result.data.status))
+      )
+        finish('no-update');
+    })
+    .catch((error) => {
+      log.error('[launch-update] checkOnLaunch threw:', error);
+      finish('no-update');
+    });
 
   return {
     promise,

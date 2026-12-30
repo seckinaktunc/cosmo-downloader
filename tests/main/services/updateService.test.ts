@@ -228,7 +228,7 @@ describe('UpdateService', () => {
     ['v1.2.3', 'not_available'],
     ['v1.0.1', 'not_available']
   ])(
-    'checks stable releases in V2 development without running the installer (%s)',
+    'checks stable releases in development without running the installer (%s)',
     async (tag, status) => {
       const fetchRelease = vi.fn(async () => Response.json({ tag_name: tag }));
       vi.stubGlobal('fetch', fetchRelease);

@@ -53,7 +53,7 @@ function validAsset(size: number, digest: string): boolean {
   );
 }
 
-async function latestRelease(): Promise<{
+async function latestRelease(shutdown: AbortSignal): Promise<{
   version: string;
   size: number;
   digest: string;
@@ -62,7 +62,7 @@ async function latestRelease(): Promise<{
   const response = await fetch(RELEASE_API, {
     redirect: 'error',
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Cosmo-Downloader' },
-    signal: AbortSignal.timeout(15_000)
+    signal: AbortSignal.any([shutdown, AbortSignal.timeout(15_000)])
   });
   if (!response.ok) throw new Error(`Downloader update check failed (HTTP ${response.status}).`);
   const release = (await response.json()) as {
@@ -90,8 +90,12 @@ async function latestRelease(): Promise<{
   return { version, size: asset.size, digest: asset.digest, url };
 }
 
-async function* download(url: string, size: number): AsyncGenerator<Uint8Array> {
-  const signal = AbortSignal.timeout(120_000);
+async function* download(
+  url: string,
+  size: number,
+  shutdown: AbortSignal
+): AsyncGenerator<Uint8Array> {
+  const signal = AbortSignal.any([shutdown, AbortSignal.timeout(120_000)]);
   let response = await fetch(url, { signal, redirect: 'manual' });
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
@@ -110,11 +114,11 @@ async function* download(url: string, size: number): AsyncGenerator<Uint8Array> 
   if (remaining !== 0) throw new Error('The yt-dlp download was incomplete.');
 }
 
-async function verify(path: string, install: Installation): Promise<void> {
+async function verify(path: string, install: Installation, signal: AbortSignal): Promise<void> {
   const stat = await lstat(path);
   if (!stat.isFile() || stat.size !== install.size) throw new Error('Invalid yt-dlp file.');
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk);
   if (`sha256:${hash.digest('hex')}` !== install.digest) {
     throw new Error('The yt-dlp download failed SHA-256 verification.');
   }
@@ -139,6 +143,7 @@ export class EngineUpdateService {
     `${process.platform}-${process.arch}`
   );
   private readonly manifest = join(this.directory, 'current.json');
+  private readonly shutdown = new AbortController();
   private active?: ActiveEngine;
   private pending?: Promise<EngineUpdateState>;
   readonly ready: Promise<void>;
@@ -174,8 +179,11 @@ export class EngineUpdateService {
   }
 
   private async restore(): Promise<void> {
+    const { signal } = this.shutdown;
     try {
-      const install = JSON.parse(await readFile(this.manifest, 'utf8')) as Installation;
+      const install = JSON.parse(
+        await readFile(this.manifest, { encoding: 'utf8', signal })
+      ) as Installation;
       if (
         typeof install.version !== 'string' ||
         !VERSION.test(install.version) ||
@@ -189,7 +197,7 @@ export class EngineUpdateService {
       const folder = join(this.directory, install.folder);
       if (install.version > BUNDLED_VERSION && (await lstat(folder)).isDirectory()) {
         const path = join(folder, BINARY);
-        await verify(path, install);
+        await verify(path, install, signal);
         const stat = await lstat(path);
         if (process.platform === 'win32' || (stat.mode & 0o100) !== 0) {
           this.active = { version: install.version, path, stat };
@@ -197,6 +205,7 @@ export class EngineUpdateService {
       }
       // Only reclaim old versions on a fresh launch. Jobs started before an update keep their path.
       for (const name of await readdir(this.directory)) {
+        if (signal.aborted) break;
         if (name !== install.folder && INSTALL_FOLDER.test(name)) {
           await discard(join(this.directory, name));
         }
@@ -207,6 +216,13 @@ export class EngineUpdateService {
   }
 
   async check(install = false): Promise<EngineUpdateState> {
+    if (this.shutdown.signal.aborted) {
+      return {
+        status: 'error',
+        currentVersion: this.currentVersion,
+        error: 'Application is closing.'
+      };
+    }
     if (this.pending) {
       const result = await this.pending;
       return install && result.status === 'available' ? this.check(true) : result;
@@ -217,10 +233,19 @@ export class EngineUpdateService {
     return this.pending;
   }
 
+  async dispose(): Promise<void> {
+    this.shutdown.abort();
+    // A cancelled probe can still hold its executable open until child close.
+    await Promise.allSettled([this.ready, this.pending]);
+  }
+
   private async runCheck(install: boolean): Promise<EngineUpdateState> {
+    const { signal } = this.shutdown;
     await this.ready;
     try {
-      const release = await latestRelease();
+      signal.throwIfAborted();
+      const release = await latestRelease(signal);
+      signal.throwIfAborted();
       const currentVersion = this.currentVersion;
       const latestVersion = release.version;
       if (latestVersion <= currentVersion)
@@ -237,19 +262,25 @@ export class EngineUpdateService {
           size: release.size,
           digest: release.digest
         };
-        await writeFile(path, download(release.url, release.size), { flag: 'wx', mode: 0o600 });
-        await verify(path, record);
+        await writeFile(path, download(release.url, release.size, signal), {
+          flag: 'wx',
+          mode: 0o600,
+          signal
+        });
+        await verify(path, record, signal);
         if (process.platform !== 'win32') await chmod(path, 0o700);
         const probe = await captureProcess(path, ['--ignore-config', '--version'], {
           cwd: folder,
-          signal: AbortSignal.timeout(20_000)
+          signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)])
         });
+        signal.throwIfAborted();
         if (probe.exitCode !== 0 || probe.stdout.trim() !== latestVersion) {
           throw new Error('The new yt-dlp version could not be started.');
         }
         const stat = await lstat(path);
         const temporary = join(folder, 'current.json');
-        await writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+        await writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600, signal });
+        signal.throwIfAborted();
         await rename(temporary, this.manifest);
         this.active = { path, version: latestVersion, stat };
         return { status: 'updated', currentVersion: latestVersion, latestVersion };

@@ -38,6 +38,7 @@ function readSettings(value: unknown, limit = MAX_RECENT_SEARCHES): SearchSettin
 export class SearchService {
   private settings?: SearchSettings;
   private readonly file: BufferedJsonFile<SearchSettings>;
+  private children = new Set<Promise<void>>();
   private active?: { requestId: string; cancel: () => void };
 
   constructor(
@@ -118,6 +119,9 @@ export class SearchService {
       const child = spawnProcess(command, searchArgs(request), {
         detached: process.platform !== 'win32'
       });
+      const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
+      this.children.add(closed);
+      void closed.then(() => this.children.delete(closed));
       return await new Promise<IpcResult<SearchPage>>((resolve) => {
         let stdout = '';
         const finish = (result: IpcResult<SearchPage>): void => {
@@ -161,6 +165,6 @@ export class SearchService {
 
   async dispose(): Promise<void> {
     this.active?.cancel();
-    await this.file.flushPendingOnDispose();
+    await Promise.all([this.file.flushPendingOnDispose(), ...this.children]);
   }
 }
