@@ -340,6 +340,7 @@ export type QueueItemStatus =
 
 export type QueueItem = {
   id: string;
+  playlistRequestId?: string;
   metadata: VideoMetadata;
   exportSettings: ExportSettings;
   settings: AppSettings;
@@ -358,6 +359,8 @@ export type QueueSnapshot = {
   items: QueueItem[];
   activeItemId?: string;
   paused: boolean;
+  /** Unique downloads started in this run, including concurrent and already pruned items. */
+  run?: { position: number; total: number };
 };
 
 export type QueueProgressEvent = {
@@ -369,6 +372,21 @@ export type QueueProgressEvent = {
 };
 
 export type QueueAddRequest = DownloadStartRequest;
+
+export type QueueAddPlaylistRequest = Pick<
+  QueueAddRequest,
+  'metadata' | 'settings' | 'exportSettings'
+> & {
+  /** Zero-based positions in metadata.playlist.entries. */
+  indices: number[];
+  includeDuplicates: boolean;
+};
+
+export type QueueAddPlaylistResult = {
+  snapshot: QueueSnapshot;
+  added: number;
+  skipped: number;
+};
 
 export type QueueReorderRequest = {
   itemId: string;

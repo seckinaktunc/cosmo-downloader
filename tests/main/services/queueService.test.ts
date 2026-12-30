@@ -9,7 +9,9 @@ import type {
   AppSettings,
   DownloadProgress,
   ExportSettings,
+  IpcResult,
   QueueItem,
+  QueueSnapshot,
   VideoMetadata
 } from '@shared/types';
 import type { DownloadService } from '@main/services/downloadService';
@@ -101,6 +103,390 @@ afterEach(async () => {
       rmSync(directory, { recursive: true, force: true });
     }
   }
+});
+
+describe('QueueService download preferences', () => {
+  const sender = { isDestroyed: () => false } as WebContents;
+  const finished: IpcResult<DownloadProgress> = {
+    ok: true,
+    data: { stage: 'completed', stageLabel: 'Completed', percentage: 100, outputPath: 'saved.mp4' }
+  };
+
+  function recordSnapshots(): QueueSnapshot[] {
+    const snapshots: QueueSnapshot[] = [];
+    mockQueueWebContents.push({
+      isDestroyed: () => false,
+      send: vi.fn((channel: string, snapshot: QueueSnapshot) => {
+        if (channel === IPC_CHANNELS.queue.snapshot) snapshots.push(snapshot);
+      })
+    });
+    return snapshots;
+  }
+
+  function parallelQueue(overrides: Partial<AppSettings> = {}): {
+    queue: QueueService;
+    path: string;
+    settings: AppSettings;
+    add: (name: string) => Promise<void>;
+    finish: (id: string) => void;
+    fail: (id: string) => void;
+    download: { start: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> };
+    onActivityChange: ReturnType<typeof vi.fn>;
+    onProgress: ReturnType<typeof vi.fn>;
+    history: HistoryService;
+  } {
+    const directory = mkdtempSync(join(tmpdir(), 'cosmo-parallel-'));
+    tempDirs.push(directory);
+    const path = join(directory, 'queue.json');
+    const live = { ...settings, simultaneousDownloads: 2, ...overrides };
+    const history = {
+      addStarted: vi.fn((item: QueueItem) => ({ id: item.id })),
+      find: vi.fn(),
+      update: vi.fn()
+    } as unknown as HistoryService;
+    const pending = new Map<string, (value: IpcResult<DownloadProgress>) => void>();
+    const download = {
+      start: vi.fn(
+        (_sender, _request, options) =>
+          new Promise<IpcResult<DownloadProgress>>((resolve) => {
+            pending.set(options.queueItemId, resolve);
+            options.onProgress({ stage: 'downloading', stageLabel: 'Downloading', percentage: 10 });
+          })
+      ),
+      cancel: vi.fn((id: string) =>
+        pending.get(id)?.({ ok: false, error: { code: 'CANCELLED', message: 'Cancelled' } })
+      )
+    };
+    const onActivityChange = vi.fn();
+    const onProgress = vi.fn();
+    const queue = new QueueService(
+      download as unknown as DownloadService,
+      history,
+      path,
+      undefined,
+      {
+        getSettings: () => live,
+        onActivityChange,
+        onProgress
+      }
+    );
+    services.push(queue);
+    return {
+      queue,
+      path,
+      settings: live,
+      history,
+      download,
+      onProgress,
+      onActivityChange,
+      add: async (name) => {
+        await queue.add({
+          metadata: metadata(name),
+          exportSettings: DEFAULT_EXPORT_SETTINGS,
+          settings
+        });
+      },
+      finish: (id) => pending.get(id)?.(finished),
+      fail: (id) =>
+        pending.get(id)?.({ ok: false, error: { code: 'PROCESS_FAILED', message: 'Failed' } })
+    };
+  }
+
+  it.each(['finish', 'fail', 'skip'])(
+    'keeps the button busy between transfers after %s and releases it at the end',
+    async (outcome) => {
+      const { queue, add, finish, fail } = parallelQueue({ simultaneousDownloads: 1 });
+      await add('first');
+      await add('second');
+      const [first, second] = queue.getSnapshot().items;
+      queue.start(sender);
+      const snapshots = recordSnapshots();
+      if (outcome === 'finish') finish(first.id);
+      else if (outcome === 'fail') fail(first.id);
+      else queue.skipActive(first.id);
+      await vi.waitFor(() => expect(queue.getSnapshot().activeItemId).toBe(second.id));
+      expect(snapshots.at(-1)?.activeItemId).toBe(second.id);
+      expect(snapshots.every((snapshot) => snapshot.activeItemId)).toBe(true);
+      fail(second.id);
+      await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+      expect(snapshots.at(-1)?.activeItemId).toBeUndefined();
+      expect(snapshots.at(-1)?.items.at(-1)?.status).toBe('failed');
+    }
+  );
+
+  it.each(['pause', 'remove', 'closed'])(
+    'publishes idle when a handoff is interrupted by %s',
+    async (action) => {
+      const { queue, add, finish, history } = parallelQueue({ simultaneousDownloads: 1 });
+      await add('first');
+      await add('second');
+      const [first, second] = queue.getSnapshot().items;
+      let closed = false;
+      queue.start({ isDestroyed: () => closed } as WebContents);
+      const snapshots = recordSnapshots();
+      vi.mocked(history.update).mockImplementationOnce(async () => {
+        if (action === 'pause') queue.pause();
+        if (action === 'remove') queue.remove(second.id);
+        if (action === 'closed') closed = true;
+        return undefined;
+      });
+      finish(first.id);
+      await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+      expect(snapshots.at(-1)).toEqual(queue.getSnapshot());
+      expect(snapshots.at(-1)?.activeItemId).toBeUndefined();
+    }
+  );
+
+  it('preserves queue positions after pruning and counts additions and removals immediately', async () => {
+    const { queue, add, finish } = parallelQueue({ simultaneousDownloads: 1 });
+    await add('first');
+    await add('second');
+    await add('third');
+    const [first, second, third] = queue.getSnapshot().items;
+    expect(queue.getSnapshot().run).toBeUndefined();
+    queue.start(sender);
+    expect(queue.getSnapshot().run).toEqual({ position: 1, total: 3 });
+    finish(first.id);
+    await vi.waitFor(() => expect(queue.getSnapshot().activeItemId).toBe(second.id));
+    expect(queue.getSnapshot().items).toHaveLength(2);
+    expect(queue.getSnapshot().run).toEqual({ position: 2, total: 3 });
+    await add('fourth');
+    expect(queue.getSnapshot().run).toEqual({ position: 2, total: 4 });
+    queue.remove(third.id);
+    expect(queue.getSnapshot().run).toEqual({ position: 2, total: 3 });
+    queue.clear();
+    expect(queue.getSnapshot().run).toEqual({ position: 2, total: 2 });
+    finish(second.id);
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+    expect(queue.getSnapshot().run).toBeUndefined();
+  });
+
+  it('keeps earlier progress across pause and resume and resets it when the queue is cleared', async () => {
+    const { queue, add, finish, path } = parallelQueue({ simultaneousDownloads: 1 });
+    await add('one');
+    await add('two');
+    queue.start(sender);
+    finish(queue.getSnapshot().items[0].id);
+    await vi.waitFor(() => expect(queue.getSnapshot().run).toEqual({ position: 2, total: 2 }));
+    queue.pause();
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual([
+      expect.objectContaining({ status: 'paused' })
+    ]);
+    queue.resume(sender);
+    expect(queue.getSnapshot().run).toEqual({ position: 2, total: 2 });
+    queue.pause();
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+    queue.clear();
+    await add('new');
+    queue.resume(sender);
+    expect(queue.getSnapshot().run).toEqual({ position: 1, total: 1 });
+    queue.cancelActive();
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+  });
+
+  it('counts each item once after a retry and excludes retained results from the next run', async () => {
+    const { queue, add, finish, fail } = parallelQueue({ removeCompletedItems: false });
+    await add('first');
+    await add('second');
+    await add('third');
+    const [first, second, third] = queue.getSnapshot().items;
+    queue.start(sender);
+    expect(queue.getSnapshot().run).toEqual({ position: 2, total: 3 });
+    fail(first.id);
+    await vi.waitFor(() => expect(queue.getSnapshot().run).toEqual({ position: 3, total: 3 }));
+    await queue.retry(first.id);
+    expect(queue.getSnapshot().run).toEqual({ position: 3, total: 3 });
+    finish(second.id);
+    await vi.waitFor(() => expect(queue.getSnapshot().activeItemId).toBe(first.id));
+    expect(queue.getSnapshot().run).toEqual({ position: 3, total: 3 });
+    finish(first.id);
+    fail(third.id);
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual([
+      'completed',
+      'completed',
+      'failed'
+    ]);
+    await add('new');
+    queue.start(sender);
+    expect(queue.getSnapshot().run).toEqual({ position: 1, total: 1 });
+    queue.cancelActive();
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+  });
+
+  it('does not cancel a replacement transfer when the confirmed set of active items has changed', async () => {
+    const { queue, add, finish, download } = parallelQueue();
+    await add('one');
+    await add('two');
+    await add('three');
+    const [one, two, three] = queue.getSnapshot().items;
+    queue.start(sender);
+    finish(one.id);
+    await vi.waitFor(() => expect(download.start).toHaveBeenCalledTimes(3));
+    const before = queue.getSnapshot();
+    expect(queue.cancelActive([one.id, two.id])).toEqual({ ok: true, data: before });
+    expect(queue.cancelActive([two.id])).toEqual({ ok: true, data: before });
+    expect(download.cancel).not.toHaveBeenCalled();
+    expect(queue.getSnapshot().paused).toBe(false);
+    queue.cancelActive([three.id, two.id]);
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+    expect(download.cancel.mock.calls.flat()).toEqual([two.id, three.id]);
+    expect(queue.getSnapshot().paused).toBe(true);
+  });
+
+  it('runs up to the cap, skips only the requested item and immediately fills its slot', async () => {
+    const { queue, add, download, finish, onActivityChange, onProgress } = parallelQueue();
+    await add('one');
+    await add('two');
+    await add('three');
+    const [one, two, three] = queue.getSnapshot().items;
+    queue.start(sender);
+    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual([
+      'active',
+      'active',
+      'pending'
+    ]);
+    expect(queue.getSnapshot().activeItemId).toBe(one.id);
+    expect(download.start).toHaveBeenCalledTimes(2);
+    queue.skipActive(two.id);
+    await vi.waitFor(() => expect(download.start).toHaveBeenCalledTimes(3));
+    expect(download.cancel).toHaveBeenCalledExactlyOnceWith(two.id);
+    expect(queue.getSnapshot().items.map((item) => item.id)).toEqual([one.id, three.id]);
+    expect(queue.getSnapshot().run).toEqual({ position: 3, total: 3 });
+    finish(three.id);
+    finish(one.id);
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+    expect(queue.getSnapshot().items).toEqual([]);
+    expect(onActivityChange.mock.calls.flat()).toEqual([1, 2, 1, 0]);
+    expect(onProgress.mock.calls.map(([, progress]) => progress.stage)).toEqual([
+      'downloading',
+      'downloading',
+      'cancelled',
+      'downloading',
+      'completed',
+      'completed'
+    ]);
+  });
+
+  it('applies changed limits to upcoming transfers while leaving active jobs alone', async () => {
+    const {
+      queue,
+      settings: live,
+      download,
+      finish,
+      add
+    } = parallelQueue({ simultaneousDownloads: 1 });
+    await add('one');
+    await add('two');
+    const [one, two] = queue.getSnapshot().items;
+    queue.start(sender);
+    expect(download.start).toHaveBeenCalledTimes(1);
+    Object.assign(live, {
+      simultaneousDownloads: 2,
+      speedLimitMbps: 2.5,
+      retryFailedDownloads: 0,
+      gpuVideoEncoding: 'cpu'
+    });
+    queue.applySettings();
+    expect(download.start.mock.calls[1][1].settings).toMatchObject({
+      speedLimitMbps: 2.5,
+      retryFailedDownloads: 0,
+      gpuVideoEncoding: 'cpu'
+    });
+    live.simultaneousDownloads = 1;
+    queue.applySettings();
+    await add('three');
+    const three = queue.getSnapshot().items[2];
+    finish(two.id);
+    await vi.waitFor(() => expect(queue.getSnapshot().items).toHaveLength(2));
+    expect(download.start).toHaveBeenCalledTimes(2);
+    expect(download.cancel).not.toHaveBeenCalled();
+    finish(one.id);
+    await vi.waitFor(() => expect(download.start).toHaveBeenCalledTimes(3));
+    finish(three.id);
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+  });
+
+  it('keeps completed items and paths across a restart until automatic removal is enabled', async () => {
+    const {
+      queue,
+      settings: live,
+      download,
+      finish,
+      add,
+      path,
+      history
+    } = parallelQueue({
+      removeCompletedItems: false,
+      newItemsPosition: 'top'
+    });
+    await add('first');
+    await add('second');
+    expect(queue.getSnapshot().items.map((item) => item.metadata.title)).toEqual([
+      'second',
+      'first'
+    ]);
+    queue.start(sender);
+    await add('third');
+    await add('fourth');
+    const order = queue.getSnapshot().items;
+    expect(order.map((item) => item.metadata.title)).toEqual([
+      'second',
+      'first',
+      'fourth',
+      'third'
+    ]);
+    finish(order[0].id);
+    finish(order[1].id);
+    await vi.waitFor(() => expect(download.start).toHaveBeenCalledTimes(4));
+    finish(order[2].id);
+    finish(order[3].id);
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+    const restored = new QueueService(
+      download as unknown as DownloadService,
+      history,
+      path,
+      undefined,
+      { getSettings: () => live }
+    );
+    services.push(restored);
+    const items = restored.getSnapshot().items;
+    expect(items).toHaveLength(4);
+    expect(
+      items.every((item) => item.status === 'completed' && item.outputPath === 'saved.mp4')
+    ).toBe(true);
+    live.removeCompletedItems = true;
+    restored.applySettings();
+    expect(restored.getSnapshot().items).toEqual([]);
+  });
+
+  it('pauses all transfers and resumes them without losing pending items', async () => {
+    const { queue, add, download } = parallelQueue();
+    await add('one');
+    await add('two');
+    await add('three');
+    queue.start(sender);
+    expect(queue.getSnapshot().run).toEqual({ position: 2, total: 3 });
+    queue.pause();
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+    expect(queue.getSnapshot().run).toBeUndefined();
+    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual([
+      'paused',
+      'paused',
+      'pending'
+    ]);
+    queue.resume(sender);
+    expect(download.start).toHaveBeenCalledTimes(4);
+    expect(queue.getSnapshot().run).toEqual({ position: 2, total: 3 });
+    queue.cancelActive();
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual(['pending']);
+    queue.resume(sender);
+    expect(queue.getSnapshot().run).toEqual({ position: 1, total: 1 });
+    queue.cancelActive();
+    await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
+  });
 });
 
 describe('QueueService export settings updates', () => {
@@ -499,6 +885,10 @@ describe('QueueService export settings updates', () => {
     });
 
     expect(service.getSnapshot().items[0]?.progress).toBeUndefined();
+    expect(broadcastTarget.send.mock.calls[0]).toMatchObject([
+      IPC_CHANNELS.queue.snapshot,
+      { items: [{ status: 'failed' }] }
+    ]);
     expect(
       broadcastTarget.send.mock.calls.some(([channel, event]) => {
         return (

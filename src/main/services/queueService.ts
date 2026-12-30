@@ -3,10 +3,15 @@ import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { IPC_CHANNELS } from '../../shared/ipc';
 import { mergeExportSettings } from '../../shared/defaults';
+import { resolveVideoSelection } from '../../shared/sourceFormats';
 import type {
+  AppSettings,
   DownloadHistoryEntry,
   DownloadProgress,
+  IpcError,
   IpcResult,
+  QueueAddPlaylistRequest,
+  QueueAddPlaylistResult,
   QueueAddRequest,
   QueueBulkRequest,
   QueueExportSettingsUpdateRequest,
@@ -19,11 +24,24 @@ import type {
 } from '../../shared/types';
 import { DownloadService } from './downloadService';
 import { HistoryService } from './historyService';
+import { buildPlaylistItems } from './playlistQueue';
+import type { VideoMetadataCoordinator } from './videoMetadataCoordinator';
 import { movePendingItem, movePendingItems, removeManyQueueItems } from '../../shared/queueModel';
-import { fail, ok } from '../utils/ipcResult';
+import { errorMessage, fail, ok } from '../utils/ipcResult';
 import { BufferedJsonFile, loadJsonFileState } from '../utils/jsonFileState';
 
 const QUEUE_FILE = 'queue.json';
+
+type QueueOptions = {
+  getSettings?: () => AppSettings;
+  onProgress?: (item: QueueItem, progress: DownloadProgress) => void;
+  onActivityChange?: (count: number) => void;
+};
+
+type QueueOperation = {
+  resolvingRequestId?: string;
+  stop?: 'pause' | 'cancel' | 'skip';
+};
 
 type LoadedQueueItems = {
   items: QueueItem[];
@@ -53,7 +71,17 @@ function createQueueSnapshotItem(item: QueueItem): QueueItem {
   return snapshotItem;
 }
 
-function deserializeItems(value: unknown): LoadedQueueItems {
+// Older fetched history records kept their log only on the history row.
+function withFetchLog(
+  metadata: QueueItem['metadata'],
+  entry?: DownloadHistoryEntry
+): QueueItem['metadata'] {
+  return !metadata.fetchLogPath && entry?.status === 'fetched' && entry.logPath
+    ? { ...metadata, fetchLogPath: entry.logPath }
+    : metadata;
+}
+
+function deserializeItems(value: unknown, removeCompleted: boolean): LoadedQueueItems {
   if (!Array.isArray(value)) {
     return { items: [], needsRewrite: true };
   }
@@ -77,7 +105,7 @@ function deserializeItems(value: unknown): LoadedQueueItems {
       needsRewrite = true;
     }
 
-    if (status === 'completed' || status === 'cancelled') {
+    if ((removeCompleted && status === 'completed') || status === 'cancelled') {
       needsRewrite = true;
       continue;
     }
@@ -93,6 +121,8 @@ function deserializeItems(value: unknown): LoadedQueueItems {
 
     items.push({
       id: item.id,
+      playlistRequestId:
+        typeof item.playlistRequestId === 'string' ? item.playlistRequestId : undefined,
       metadata: item.metadata as QueueItem['metadata'],
       exportSettings,
       settings: item.settings as QueueItem['settings'],
@@ -119,30 +149,41 @@ function deserializeItems(value: unknown): LoadedQueueItems {
   return { items, needsRewrite };
 }
 
-function loadItems(filePath: string): ReturnType<typeof loadJsonFileState<LoadedQueueItems>> {
+function loadItems(
+  filePath: string,
+  removeCompleted: boolean
+): ReturnType<typeof loadJsonFileState<LoadedQueueItems>> {
   return loadJsonFileState(filePath, {
     createFallback: () => ({ items: [], needsRewrite: false }),
-    deserialize: deserializeItems
+    deserialize: (value) => deserializeItems(value, removeCompleted)
   });
 }
 
 export class QueueService {
   private items: QueueItem[];
   private paused = true;
-  private running = false;
-  private pauseRequested = false;
-  private cancelRequested = false;
-  private skipRequested = false;
+  private readonly operations = new Map<string, QueueOperation>();
+  // Completed rows can disappear and retries can start the same row more than once.
+  private readonly startedInRun = new Set<string>();
+  private idleSnapshotDeferred = false;
+  private reportedActivityCount = 0;
   private activeWebContents: WebContents | null = null;
   private readonly persistence: BufferedJsonFile<QueueItem[]>;
 
   constructor(
     private readonly downloadService: DownloadService,
     private readonly historyService: HistoryService,
-    private readonly filePath: string = join(app.getPath('userData'), QUEUE_FILE)
+    private readonly filePath: string = join(app.getPath('userData'), QUEUE_FILE),
+    private readonly metadataCoordinator?: Pick<VideoMetadataCoordinator, 'fetch' | 'cancel'>,
+    private readonly options: QueueOptions = {}
   ) {
-    const loaded = loadItems(filePath);
+    const loaded = loadItems(filePath, options.getSettings?.().removeCompletedItems ?? true);
     this.items = loaded.value.items;
+    for (const item of this.items) {
+      if (!item.metadata.fetchLogPath && item.historyEntryId) {
+        item.metadata = withFetchLog(item.metadata, historyService.find(item.historyEntryId));
+      }
+    }
     this.persistence = new BufferedJsonFile(this.filePath, {
       getValue: () => this.items.map((item) => createQueueSnapshotItem(item))
     });
@@ -153,18 +194,50 @@ export class QueueService {
   }
 
   getSnapshot(): QueueSnapshot {
+    const activeItemId = this.items.find((item) => item.status === 'active')?.id;
+    const position = this.startedInRun.size;
+    let run: QueueSnapshot['run'];
+    if (activeItemId && position) {
+      const waiting = this.items.filter(
+        (item) => item.status === 'pending' && !this.startedInRun.has(item.id)
+      ).length;
+      run = { position, total: position + waiting };
+    }
     return {
       items: this.items.map((item) => createQueueSnapshotItem(item)),
-      activeItemId: this.items.find((item) => item.status === 'active')?.id,
+      activeItemId,
+      ...(run && { run }),
       paused: this.paused
     };
   }
 
   hasActiveItem(): boolean {
-    return this.items.some((item) => item.status === 'active') || this.running;
+    return this.operations.size > 0;
+  }
+
+  applySettings(): void {
+    const before = this.items.length;
+    this.pruneTerminalItems();
+    if (this.items.length !== before) this.schedulePersistAndBroadcast();
+    if (this.hasActiveItem()) this.startNext();
+  }
+
+  private enqueue(items: QueueItem[]): void {
+    if (this.options.getSettings?.().newItemsPosition === 'top') {
+      // Keep active transfers in place and preserve playlist order.
+      const index = this.items.findIndex((item) => item.status !== 'active');
+      const at = index < 0 ? this.items.length : index;
+      this.items = this.items.slice(0, at).concat(items, this.items.slice(at));
+    } else {
+      this.items = this.items.concat(items);
+    }
+    this.schedulePersistAndBroadcast();
+    if (this.hasActiveItem()) this.startNext();
   }
 
   async add(request: QueueAddRequest): Promise<IpcResult<QueueSnapshot>> {
+    if (request.metadata.playlist)
+      return fail('VALIDATION_ERROR', 'Select playlist entries to queue.');
     const requestedOutputPath = this.resolveRequestedOutputPath(request);
     const reusableHistoryEntry = this.historyService.findReusableFetchedByRequestId?.(
       request.metadata.requestId
@@ -172,7 +245,7 @@ export class QueueService {
     const timestamp = now();
     const item: QueueItem = {
       id: randomUUID(),
-      metadata: request.metadata,
+      metadata: withFetchLog(request.metadata, reusableHistoryEntry),
       exportSettings: mergeExportSettings(request.exportSettings),
       settings: request.settings,
       requestedOutputPath,
@@ -182,25 +255,35 @@ export class QueueService {
       updatedAt: timestamp
     };
 
-    this.items.push(item);
-    this.schedulePersistAndBroadcast();
+    this.enqueue([item]);
     return ok(this.getSnapshot());
   }
 
+  addPlaylist(request: QueueAddPlaylistRequest): IpcResult<QueueAddPlaylistResult> {
+    const result = buildPlaylistItems(request, this.items);
+    if (!result.ok) return result;
+    const added = result.data.length;
+    if (added) this.enqueue(result.data);
+    return ok({ added, skipped: request.indices.length - added, snapshot: this.getSnapshot() });
+  }
+
   addFromHistory(entry: DownloadHistoryEntry): IpcResult<QueueSnapshot> {
+    if (entry.metadata.playlist)
+      return fail('VALIDATION_ERROR', 'Select playlist entries to queue.');
     const timestamp = now();
-    this.items.push({
-      id: randomUUID(),
-      metadata: entry.metadata,
-      exportSettings: mergeExportSettings(entry.exportSettings),
-      settings: entry.settings,
-      requestedOutputPath: entry.exportSettings.savePath,
-      historyEntryId: entry.status === 'fetched' ? entry.id : undefined,
-      status: 'pending',
-      createdAt: timestamp,
-      updatedAt: timestamp
-    });
-    this.schedulePersistAndBroadcast();
+    this.enqueue([
+      {
+        id: randomUUID(),
+        metadata: withFetchLog(entry.metadata, entry),
+        exportSettings: mergeExportSettings(entry.exportSettings),
+        settings: entry.settings,
+        requestedOutputPath: entry.exportSettings.savePath,
+        historyEntryId: entry.status === 'fetched' ? entry.id : undefined,
+        status: 'pending',
+        createdAt: timestamp,
+        updatedAt: timestamp
+      }
+    ]);
     return ok(this.getSnapshot());
   }
 
@@ -208,7 +291,7 @@ export class QueueService {
     this.activeWebContents = sender;
     this.paused = false;
     this.broadcastSnapshot();
-    void this.startNext();
+    this.startNext();
     return ok(this.getSnapshot());
   }
 
@@ -220,44 +303,39 @@ export class QueueService {
       item.status === 'paused' ? { ...item, status: 'pending', updatedAt: timestamp } : item
     );
     this.schedulePersistAndBroadcast();
-    void this.startNext();
+    this.startNext();
     return ok(this.getSnapshot());
   }
 
   pause(): IpcResult<QueueSnapshot> {
     this.paused = true;
-    const active = this.getActiveItem();
-    if (active) {
-      this.pauseRequested = true;
-      this.cancelRequested = false;
-      this.skipRequested = false;
-      this.downloadService.cancel();
-    }
+    for (const id of this.operations.keys()) this.stopOperation(id, 'pause');
     this.broadcastSnapshot();
     return ok(this.getSnapshot());
   }
 
-  cancelActive(): IpcResult<QueueSnapshot> {
+  cancelActive(expectedIds?: string[]): IpcResult<QueueSnapshot> {
+    // An item may finish and a new transfer start while confirmation is open.
+    if (expectedIds !== undefined) {
+      const expected = new Set(expectedIds);
+      const active = this.items.filter((item) => item.status === 'active');
+      if (
+        !expected.size ||
+        expected.size !== active.length ||
+        active.some(({ id }) => !expected.has(id))
+      ) {
+        return ok(this.getSnapshot());
+      }
+    }
     this.paused = true;
-    const active = this.getActiveItem();
-    if (active) {
-      this.pauseRequested = false;
-      this.cancelRequested = true;
-      this.skipRequested = false;
-      this.downloadService.cancel();
-    }
+    for (const id of this.operations.keys()) this.stopOperation(id, 'cancel');
     this.broadcastSnapshot();
     return ok(this.getSnapshot());
   }
 
-  skipActive(): IpcResult<QueueSnapshot> {
-    const active = this.getActiveItem();
-    if (active) {
-      this.pauseRequested = false;
-      this.cancelRequested = false;
-      this.skipRequested = true;
-      this.downloadService.cancel();
-    }
+  skipActive(itemId?: string): IpcResult<QueueSnapshot> {
+    const id = itemId ?? this.items.find((item) => item.status === 'active')?.id;
+    if (id) this.stopOperation(id, 'skip');
     this.broadcastSnapshot();
     return ok(this.getSnapshot());
   }
@@ -295,6 +373,7 @@ export class QueueService {
     });
     this.emitQueueProgress(item.id, undefined, undefined, true);
     await this.flushPersistAndBroadcast();
+    if (this.hasActiveItem()) this.startNext();
     return ok(this.getSnapshot());
   }
 
@@ -373,29 +452,135 @@ export class QueueService {
   }
 
   async dispose(): Promise<void> {
+    this.paused = true;
+    for (const id of this.operations.keys()) this.stopOperation(id, 'pause');
     await this.persistence.flushPendingOnDispose();
   }
 
-  private async startNext(): Promise<void> {
-    if (this.running || this.paused) {
-      return;
-    }
+  private stopOperation(id: string, reason: NonNullable<QueueOperation['stop']>): void {
+    const operation = this.operations.get(id);
+    if (!operation || operation.stop) return;
+    operation.stop = reason;
+    if (operation.resolvingRequestId)
+      this.metadataCoordinator?.cancel(operation.resolvingRequestId);
+    else this.downloadService.cancel(id);
+  }
 
-    const item = this.items.find((candidate) => candidate.status === 'pending');
+  private async resolvePlaylistItem(
+    item: QueueItem,
+    operation: QueueOperation
+  ): Promise<IpcError | undefined> {
+    if (!this.metadataCoordinator)
+      return { code: 'UNKNOWN', message: 'Unable to load playlist item.' };
+
+    operation.resolvingRequestId = randomUUID();
+    try {
+      const { result, logPath } = await this.metadataCoordinator.fetch({
+        requestId: operation.resolvingRequestId,
+        url: item.metadata.url,
+        settings: item.settings,
+        allowPlaylist: false,
+        forceRefresh: !!item.historyEntryId
+      });
+      if (operation.stop) {
+        return { code: 'CANCELLED', message: 'Cancelled.', details: logPath };
+      }
+      // Fetch error details may contain stderr. Queue failures expect a file path here.
+      if (!result.ok) return { ...result.error, details: logPath };
+      if (result.data.playlist) {
+        return {
+          code: 'UNSUPPORTED_URL',
+          message: 'Nested playlists are not supported.',
+          details: logPath
+        };
+      }
+      item.metadata = {
+        ...result.data,
+        playlistTitle: item.metadata.playlistTitle ?? result.data.playlistTitle,
+        playlistIndex: item.metadata.playlistIndex ?? result.data.playlistIndex,
+        fetchLogPath: logPath
+      };
+      item.exportSettings = {
+        ...item.exportSettings,
+        ...resolveVideoSelection(item.metadata, item.exportSettings)
+      };
+      return undefined;
+    } catch (cause) {
+      return { code: 'PROCESS_FAILED', message: errorMessage(cause) };
+    } finally {
+      operation.resolvingRequestId = undefined;
+    }
+  }
+
+  private startNext(): void {
     const sender = this.activeWebContents;
-    if (!item || !sender || sender.isDestroyed()) {
-      return;
+    if (this.paused || !sender || sender.isDestroyed()) return;
+
+    const limit = this.options.getSettings?.().simultaneousDownloads ?? 1;
+    while (this.operations.size < limit) {
+      const item = this.items.find(
+        (candidate) => candidate.status === 'pending' && !this.operations.has(candidate.id)
+      );
+      if (!item) break;
+
+      const operation: QueueOperation = {};
+      this.operations.set(item.id, operation);
+      if (this.options.getSettings) this.startedInRun.add(item.id);
+      this.reportActivity();
+      void this.runItem(item, sender, operation)
+        .catch((error) => {
+          // A failed queue/history write must not strand the worker slot.
+          const interrupted = item.status === 'active';
+          if (interrupted) {
+            item.status = 'failed';
+            item.error = errorMessage(error);
+            item.updatedAt = now();
+          }
+          if (interrupted || this.options.getSettings) this.broadcastSnapshot();
+          console.error('Queue item failed:', error);
+        })
+        .finally(() => {
+          this.operations.delete(item.id);
+          this.startNext();
+          if (!this.operations.size) {
+            if (this.idleSnapshotDeferred) this.broadcastSnapshot();
+            if (operation.stop !== 'pause') this.startedInRun.clear();
+          }
+          this.reportActivity();
+        });
     }
+  }
 
-    this.running = true;
-    this.pauseRequested = false;
-    this.cancelRequested = false;
-    this.skipRequested = false;
+  private reportActivity(): void {
+    if (this.reportedActivityCount === this.operations.size) return;
+    this.reportedActivityCount = this.operations.size;
+    this.options.onActivityChange?.(this.reportedActivityCount);
+  }
 
+  private async runItem(
+    item: QueueItem,
+    sender: WebContents,
+    operation: QueueOperation
+  ): Promise<void> {
     item.status = 'active';
     item.progress = undefined;
     item.error = undefined;
     item.updatedAt = now();
+    // Output choices belong to the queued item. Runtime limits apply when a transfer starts.
+    const settings = this.options.getSettings?.();
+    if (settings) {
+      item.settings = {
+        ...item.settings,
+        speedLimitMbps: settings.speedLimitMbps,
+        retryFailedDownloads: settings.retryFailedDownloads,
+        gpuVideoEncoding: settings.gpuVideoEncoding
+      };
+    }
+    let metadataError: IpcError | undefined;
+    if (item.metadata.playlistEntry) {
+      this.schedulePersistAndBroadcast();
+      metadataError = await this.resolvePlaylistItem(item, operation);
+    }
     const historyEntry = this.historyService.addStarted({ ...item, status: 'active' });
     item.historyEntryId = historyEntry.id;
     item.updatedAt = now();
@@ -411,92 +596,66 @@ export class QueueService {
       };
     };
 
-    const result = await this.downloadService.start(
-      sender,
-      {
-        metadata: item.metadata,
-        exportSettings: item.exportSettings,
-        settings: item.settings,
-        outputPath: item.requestedOutputPath
-      },
-      {
-        decorateProgress,
-        onProgress: (progress) => this.handleProgress(item.id, progress)
-      }
-    );
+    let result: IpcResult<DownloadProgress>;
+    try {
+      result = metadataError
+        ? { ok: false, error: metadataError }
+        : await this.downloadService.start(
+            sender,
+            {
+              metadata: item.metadata,
+              exportSettings: item.exportSettings,
+              settings: item.settings,
+              outputPath: item.requestedOutputPath
+            },
+            {
+              queueItemId: item.id,
+              suppressNotification: !!this.options.onProgress,
+              decorateProgress,
+              onProgress: (progress) => this.handleProgress(item.id, progress)
+            }
+          );
+    } catch (cause) {
+      result = fail('PROCESS_FAILED', errorMessage(cause));
+    }
 
-    const resultLogPath = result.ok ? result.data.logPath : result.error.details;
+    const logPath = result.ok ? result.data.logPath : result.error.details;
+    item.progress = undefined;
+    item.logPath = logPath;
+    item.updatedAt = now();
 
-    if (this.pauseRequested) {
-      item.status = 'paused';
-      item.progress = undefined;
-      item.logPath = resultLogPath;
-      item.updatedAt = now();
-      this.emitQueueProgress(item.id, undefined, resultLogPath, true);
-      await this.historyService.update(historyEntry.id, 'cancelled', {
-        error: 'Paused.',
-        logPath: resultLogPath
-      });
-      await this.flushPersistAndBroadcast();
-    } else if (this.cancelRequested) {
-      item.status = 'cancelled';
-      item.progress = undefined;
-      item.logPath = resultLogPath;
-      item.updatedAt = now();
-      this.emitQueueProgress(item.id, undefined, resultLogPath, true);
-      await this.historyService.update(historyEntry.id, 'cancelled', {
-        error: 'Cancelled.',
-        logPath: resultLogPath
-      });
-      this.pruneTerminalItems();
-      await this.flushPersistAndBroadcast();
-    } else if (this.skipRequested) {
-      this.emitQueueProgress(item.id, undefined, resultLogPath, true);
-      await this.historyService.update(historyEntry.id, 'cancelled', {
-        error: 'Cancelled.',
-        logPath: resultLogPath
-      });
-      this.items = this.items.filter((candidate) => candidate.id !== item.id);
-      await this.flushPersistAndBroadcast();
-    } else if (result.ok) {
+    if (result.ok) {
       item.status = 'completed';
-      item.progress = undefined;
       item.outputPath = result.data.outputPath;
-      item.logPath = result.data.logPath;
-      item.updatedAt = now();
-      this.emitQueueProgress(item.id, undefined, result.data.logPath, true);
+      this.options.onProgress?.(item, decorateProgress(result.data));
       await this.historyService.update(historyEntry.id, 'completed', {
         outputPath: result.data.outputPath,
-        logPath: result.data.logPath
+        logPath
       });
-      this.pruneTerminalItems();
-      await this.flushPersistAndBroadcast();
     } else {
-      const status = result.error.code === 'CANCELLED' ? 'cancelled' : 'failed';
-      item.status = status;
-      item.progress = undefined;
-      item.error = result.error.message;
-      item.logPath = result.error.details;
-      item.updatedAt = now();
-      this.emitQueueProgress(item.id, undefined, result.error.details, true);
-      await this.historyService.update(historyEntry.id, status, {
-        error: result.error.message,
-        logPath: result.error.details
-      });
-      if (status === 'cancelled') {
-        this.pruneTerminalItems();
-      }
-      await this.flushPersistAndBroadcast();
+      const pausing = operation.stop === 'pause';
+      const cancelled = !!operation.stop || result.error.code === 'CANCELLED';
+      const status = cancelled ? 'cancelled' : 'failed';
+      const message = pausing ? 'Paused.' : operation.stop ? 'Cancelled.' : result.error.message;
+      item.status = pausing ? (this.paused ? 'paused' : 'pending') : status;
+      if (!cancelled) item.error = message;
+      this.options.onProgress?.(
+        item,
+        decorateProgress({
+          stage: status,
+          stageLabel: cancelled ? 'Cancelled' : 'Failed',
+          message,
+          logPath
+        })
+      );
+      await this.historyService.update(historyEntry.id, status, { error: message, logPath });
     }
-
-    this.running = false;
-    this.pauseRequested = false;
-    this.cancelRequested = false;
-    this.skipRequested = false;
-
-    if (!this.paused) {
-      void this.startNext();
-    }
+    this.pruneTerminalItems();
+    // Publish the terminal state before clearing the percentage. Otherwise an
+    // active row briefly loses its progress while the history write is pending.
+    this.broadcastSnapshot();
+    this.emitQueueProgress(item.id, undefined, logPath, true);
+    await this.persistence.flushNow();
   }
 
   private handleProgress(itemId: string, progress: DownloadProgress): void {
@@ -509,15 +668,15 @@ export class QueueService {
     item.logPath = progress.logPath ?? item.logPath;
     item.updatedAt = now();
     this.emitQueueProgress(item.id, progress, item.logPath, false);
-  }
-
-  private getActiveItem(): QueueItem | undefined {
-    return this.items.find((item) => item.status === 'active');
+    if (progress.stage === 'downloading' || progress.stage === 'processing') {
+      this.options.onProgress?.(item, progress);
+    }
   }
 
   private pruneTerminalItems(): void {
+    const removeCompleted = this.options.getSettings?.().removeCompletedItems ?? true;
     this.items = this.items.filter(
-      (item) => item.status !== 'completed' && item.status !== 'cancelled'
+      (item) => (!removeCompleted || item.status !== 'completed') && item.status !== 'cancelled'
     );
   }
 
@@ -558,6 +717,19 @@ export class QueueService {
 
   private broadcastSnapshot(): void {
     const snapshot = this.getSnapshot();
+    // A worker releases its slot after flushing the queue. Let its replacement
+    // publish the next snapshot so the Download button stays busy through handoff.
+    this.idleSnapshotDeferred = false;
+    if (this.startedInRun.size && !snapshot.activeItemId) {
+      const pending = snapshot.items.some((item) => item.status === 'pending');
+      if (pending && !snapshot.paused && this.hasActiveItem()) {
+        this.idleSnapshotDeferred = true;
+        return;
+      }
+      if (!pending && !snapshot.items.some((item) => item.status === 'paused')) {
+        this.startedInRun.clear();
+      }
+    }
     for (const contents of webContents.getAllWebContents()) {
       if (!contents.isDestroyed()) {
         contents.send(IPC_CHANNELS.queue.snapshot, snapshot);
