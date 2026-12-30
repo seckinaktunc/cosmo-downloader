@@ -1,4 +1,6 @@
-import type { DownloadHistoryEntry, QueueItem } from '../../shared/types';
+import type { DownloadHistoryEntry, HistoryVisibility, QueueItem } from '../../shared/types';
+import { isHistoryEntryVisible } from '../../shared/historyEntryCapabilities';
+import { playlistKey } from '../../shared/playlist';
 import type {
   LocalSearchItem,
   LocalSearchRequest,
@@ -6,41 +8,26 @@ import type {
   SearchPage
 } from '../../shared/search';
 
-function mediaKey(input: string): string {
-  if (!URL.canParse(input)) return input;
-  const url = new URL(input);
-  const host = url.hostname.replace(/^(www|m)\./, '');
-  const [, section, videoId] = url.pathname.split('/');
-  if (host === 'youtube.com' || host === 'music.youtube.com' || host === 'youtu.be') {
-    const id =
-      host === 'youtu.be'
-        ? section
-        : ['shorts', 'live', 'embed'].includes(section)
-          ? videoId
-          : url.searchParams.get('v');
-    if (id) return `youtube:${id}`;
-  }
-  if (host === 'soundcloud.com') return host + url.pathname.replace(/\/$/, '');
-  return url.href;
-}
-
 export function searchLibrary(
   request: LocalSearchRequest,
   queue: QueueItem[],
-  history: DownloadHistoryEntry[]
+  history: DownloadHistoryEntry[],
+  historyVisibility?: HistoryVisibility
 ): LocalSearchResults {
   const words = request.query.trim().toLowerCase().split(/\s+/);
   const queued = new Set<string>();
   const downloaded = new Set<string>();
 
-  function match(
+  function match<T extends QueueItem | DownloadHistoryEntry>(
     source: LocalSearchItem['source'],
-    records: (QueueItem | DownloadHistoryEntry)[],
-    limit: number
+    records: T[],
+    limit: number,
+    visible?: (record: T) => boolean
   ): SearchPage<LocalSearchItem> {
     const items: LocalSearchItem[] = [];
     let hasMore = false;
-    for (const { id, metadata, status } of records) {
+    for (const record of records) {
+      const { id, metadata, status } = record;
       const { title, uploader, thumbnail, duration, webpageUrl, url } = metadata;
       const badge =
         status === 'completed'
@@ -49,10 +36,11 @@ export function searchLibrary(
             ? queued
             : null;
       if (badge && request.urls.length) {
-        badge.add(mediaKey(url));
-        if (webpageUrl) badge.add(mediaKey(webpageUrl));
+        badge.add(playlistKey(url));
+        if (webpageUrl) badge.add(playlistKey(webpageUrl));
       }
-      if (!limit || hasMore) continue;
+      // Visibility affects history rows, while online badges still reflect saved downloads.
+      if (!limit || hasMore || (visible && !visible(record))) continue;
       const content = [title, uploader, url, webpageUrl].join(' ').toLowerCase();
       if (!words.every((word) => content.includes(word))) continue;
       if (items.length >= limit) {
@@ -75,8 +63,10 @@ export function searchLibrary(
 
   return {
     queue: match('queue', queue, request.queueLimit),
-    history: match('history', history, request.historyLimit),
-    queued: request.urls.filter((url) => queued.has(mediaKey(url))),
-    downloaded: request.urls.filter((url) => downloaded.has(mediaKey(url)))
+    history: match('history', history, request.historyLimit, (entry) =>
+      isHistoryEntryVisible(entry.status, historyVisibility)
+    ),
+    queued: request.urls.filter((url) => queued.has(playlistKey(url))),
+    downloaded: request.urls.filter((url) => downloaded.has(playlistKey(url)))
   };
 }

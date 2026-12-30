@@ -158,14 +158,27 @@ describe('local matching', () => {
     expect(results.queued).toEqual([music, track]);
     expect(results.downloaded).toEqual([track]);
   });
+
+  it('applies visibility before the history page limit without affecting badges or queue', () => {
+    const visibility = { downloaded: true, fetched: false, failed: false, cancelled: false };
+    const search = { ...request, query: 'author', historyLimit: 1 };
+    const results = searchLibrary(search, queue, history, visibility);
+    expect(results.history).toMatchObject({ items: [{ status: 'completed' }], hasMore: false });
+    const hidden = searchLibrary(search, queue, history, { ...visibility, downloaded: false });
+    expect(hidden.history).toEqual({ items: [], hasMore: false });
+    expect(hidden.downloaded).toEqual([track]);
+    expect(hidden.queue).toEqual(results.queue);
+    expect(hidden.queue.items).toHaveLength(1);
+  });
 });
 
-function service(path: string): SearchService {
+function service(path: string, recentLimit?: () => number): SearchService {
   return new SearchService(
     { getPaths: () => ({ ytdlp: 'yt-dlp', deno: 'deno', ffmpeg: 'ffmpeg' }) },
     { getSnapshot: () => ({ items: [], paused: true }) },
     { get: () => [] },
-    path
+    path,
+    recentLimit
   );
 }
 
@@ -179,6 +192,26 @@ function nextChild(): ReturnType<typeof spawnProcess> {
 }
 
 describe('SearchService', () => {
+  it('caps stored searches on save and when reopening a profile', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'cosmo-search-'));
+    try {
+      const path = join(directory, 'search.json');
+      const store = service(path, () => 2);
+      const recent = ['new', 'previous', 'old'].map((query) => ({
+        provider: 'youtube' as const,
+        query
+      }));
+      await store.saveSettings({ ...DEFAULT_SEARCH_SETTINGS, recent });
+      expect(store.getSettings().recent).toEqual(recent.slice(0, 2));
+      await store.dispose();
+      const reopened = service(path, () => 1);
+      expect(reopened.getSettings().recent).toEqual(recent.slice(0, 1));
+      await reopened.dispose();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();

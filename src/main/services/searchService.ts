@@ -20,7 +20,7 @@ import type { QueueService } from './queueService';
 import { searchLibrary } from './localSearch';
 import { parseSearchPage, searchArgs } from './searchProvider';
 
-function readSettings(value: unknown): SearchSettings {
+function readSettings(value: unknown, limit = MAX_RECENT_SEARCHES): SearchSettings {
   const data = value as Partial<SearchSettings> | null;
   return {
     provider: isSearchProvider(data?.provider) ? data.provider : null,
@@ -29,7 +29,7 @@ function readSettings(value: unknown): SearchSettings {
     recent: Array.isArray(data?.recent)
       ? data.recent
           .filter(isSearchQuery)
-          .slice(0, MAX_RECENT_SEARCHES)
+          .slice(0, limit)
           .map(({ provider, query }) => ({ provider, query }))
       : []
   };
@@ -43,8 +43,9 @@ export class SearchService {
   constructor(
     private readonly binaries: Pick<BinaryService, 'getPaths'>,
     private readonly queue: Pick<QueueService, 'getSnapshot'>,
-    private readonly history: Pick<HistoryService, 'get'>,
-    private readonly path: string
+    private readonly history: Pick<HistoryService, 'get' | 'getVisibility'>,
+    private readonly path: string,
+    private readonly recentLimit: () => number = () => MAX_RECENT_SEARCHES
   ) {
     this.file = new BufferedJsonFile(path, { getValue: () => this.getSettings() });
   }
@@ -52,13 +53,13 @@ export class SearchService {
   getSettings(): SearchSettings {
     this.settings ??= loadJsonFileState(this.path, {
       createFallback: () => DEFAULT_SEARCH_SETTINGS,
-      deserialize: readSettings
+      deserialize: (value) => readSettings(value, this.recentLimit())
     }).value;
     return this.settings;
   }
 
   async saveSettings(settings: SearchSettings): Promise<IpcResult<null>> {
-    this.settings = readSettings(settings);
+    this.settings = readSettings(settings, this.recentLimit());
     try {
       await this.file.flushNow();
       return ok(null);
@@ -80,7 +81,14 @@ export class SearchService {
       request.urls.some((url) => typeof url !== 'string')
     )
       return fail('VALIDATION_ERROR', 'Invalid local search.');
-    return ok(searchLibrary(request, this.queue.getSnapshot().items, this.history.get()));
+    return ok(
+      searchLibrary(
+        request,
+        this.queue.getSnapshot().items,
+        this.history.get(),
+        this.history.getVisibility?.()
+      )
+    );
   }
 
   cancel(requestId: string): void {
