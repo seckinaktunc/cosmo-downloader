@@ -111,7 +111,26 @@ jobs:
         env:
           COSMO_TEST_SECOND_VOLUME: /dev/shm
       - run: npm run build:linux
-      - run: npm run verify:linux:package
+      - name: Verify sandboxed AppImage launches
+        shell: bash
+        run: |
+          # Ubuntu 24.04 restricts user namespaces. Scope the exception to
+          # this runner's exact AppImage and remove it after both launch tests.
+          if ! unshare -Ur true 2>/dev/null; then
+            images=("$GITHUB_WORKSPACE"/dist/*.AppImage)
+            [[ ${#images[@]} -eq 1 && -f "${images[0]}" ]]
+            profile="$RUNNER_TEMP/cosmo-appimage-smoke"
+            cat > "$profile" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile cosmo-appimage-smoke "${images[0]}" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -a "$profile"
+            trap 'sudo apparmor_parser -R "$profile"' EXIT
+          fi
+          npm run verify:linux:package
       - run: node scripts/release-evidence.mjs linux
       - run: node scripts/verify-source-review.mjs --candidate
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
