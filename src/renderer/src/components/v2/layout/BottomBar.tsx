@@ -1,44 +1,48 @@
 import DownloadButton from '@renderer/components/v2/ui/DownloadButton';
+import { DownloadProgressBar } from '@renderer/components/v2/ui/DownloadProgressBar';
 import { MediaLink } from '@renderer/components/v2/ui/MediaLink';
-import { Progress } from '@renderer/components/v2/ui/Progress';
+import { MediaThumbnail } from '@renderer/components/v2/ui/MediaThumbnail';
 import { Thumbnail } from '@renderer/components/v2/ui/Thumbnail';
-import { getSourceUrl } from '@renderer/lib/utils';
-import { useDownloadStore } from '@renderer/stores/downloadStore';
-import { useQueueStore } from '@renderer/stores/queueStore';
+import { cn, getSourceUrl } from '@renderer/lib/utils';
+import { useVideoStore } from '@renderer/stores/videoStore';
 import { useMediaOverview } from '@renderer/v2/mediaTabs';
 import { useSummaryMedia } from '@renderer/v2/useSummaryMedia';
-import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { CompactExportControls } from './CompactExportControls';
 
-function DownloadProgress(): React.JSX.Element {
+function CompactStatus(): React.JSX.Element | null {
   const { t } = useTranslation();
-  const downloadStage = useDownloadStore((state) => state.stage);
-  const downloadPercent = useDownloadStore((state) => state.progress?.percentage);
-  const activeId = useQueueStore((state) => state.activeItemId);
-  const queueProgress = useQueueStore((state) =>
-    activeId ? state.progressById[activeId] : undefined
-  );
-  const stage = activeId ? (queueProgress?.stage ?? 'downloading') : downloadStage;
-  const percent = activeId ? queueProgress?.percentage : downloadPercent;
-  const active = stage === 'downloading' || stage === 'processing';
-
-  return (
-    <Progress
-      aria-label={t(`download.${stage}`)}
-      value={active ? percent : stage === 'completed' ? 100 : 0}
-      shimmer={active}
-    />
-  );
+  const stage = useVideoStore((state) => state.stage);
+  const error = useVideoStore((state) => state.error);
+  if (stage === 'fetching_metadata') return <span role="status">{t('search.fetching')}</span>;
+  if (stage === 'failed') {
+    return (
+      <span role="alert" title={error} className="max-w-full truncate text-sm text-destructive">
+        {error || t('history.status.fetch_failed')}
+      </span>
+    );
+  }
+  return null;
 }
 
-export default function BottomBar(): React.JSX.Element {
+export default function BottomBar({ compact = false }: { compact?: boolean }): React.JSX.Element {
   const { t } = useTranslation();
   const { open, setOpen } = useMediaOverview();
-  const { metadata: summaryMetadata } = useSummaryMedia();
+  const { metadata } = useSummaryMedia();
 
   return (
-    <div className="flex flex-col gap-2 p-2">
-      <div className="flex items-center gap-2 h-20">
+    <div className={cn('flex items-center gap-2 p-2', compact && 'border-t')}>
+      {compact ? (
+        metadata ? (
+          <MediaThumbnail
+            key={metadata.requestId}
+            metadata={metadata}
+            className="h-20 w-auto overflow-hidden rounded-lg border"
+          />
+        ) : (
+          <Thumbnail />
+        )
+      ) : (
         <button
           type="button"
           id="media-overview-toggle"
@@ -48,27 +52,39 @@ export default function BottomBar(): React.JSX.Element {
           className="shrink-0 cursor-pointer rounded-lg outline-none transition-shadow hover:ring-2 hover:ring-foreground/20 focus-visible:ring-3 focus-visible:ring-ring/50"
           onClick={() => setOpen(!open)}
         >
-          <Thumbnail src={summaryMetadata?.thumbnail} duration={summaryMetadata?.duration} />
+          <Thumbnail src={metadata?.thumbnail} duration={metadata?.duration} />
         </button>
-        <div className="grid grid-rows-[1fr_auto] h-full min-w-0 flex-1 gap-2">
-          <div className="flex min-w-0 items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-col items-start justify-center ps-1">
-              <MediaLink
-                href={summaryMetadata ? getSourceUrl(summaryMetadata) : undefined}
-                className="mt-2 max-w-full truncate font-semibold"
-              >
-                {summaryMetadata?.title}
-              </MediaLink>
-              <MediaLink
-                href={summaryMetadata?.uploaderUrl}
-                className="max-w-full truncate text-muted-foreground text-sm"
-              >
-                {summaryMetadata?.uploader}
-              </MediaLink>
-            </div>
-            <DownloadButton />
+      )}
+      <div className="grid h-20 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] grid-rows-[1fr_auto] gap-x-3 gap-y-2">
+        <div className="col-start-1 pt-2 row-start-1 flex min-w-0 flex-col items-start self-center ps-1">
+          {compact && !metadata && <CompactStatus />}
+          <MediaLink
+            href={metadata ? getSourceUrl(metadata) : undefined}
+            className="max-w-full truncate font-medium"
+          >
+            {metadata?.title}
+          </MediaLink>
+          <MediaLink
+            href={metadata?.uploaderUrl}
+            className="max-w-full truncate text-sm text-muted-foreground"
+          >
+            {metadata?.uploader}
+          </MediaLink>
+        </div>
+        {compact ? (
+          <div
+            role="group"
+            aria-label={t('exportSettings.title')}
+            className="grid h-16 shrink-0 grid-cols-[2rem_auto] grid-rows-1 overflow-hidden rounded-md border [&_button]:h-full [&_button]:rounded-none [&_button]:border-0 [&_button]:focus-visible:ring-inset [&_button]:active:translate-y-0!"
+          >
+            <CompactExportControls />
+            <DownloadButton compact />
           </div>
-          <DownloadProgress />
+        ) : (
+          <DownloadButton />
+        )}
+        <div className="col-span-2 col-start-1 row-start-2">
+          <DownloadProgressBar />
         </div>
       </div>
     </div>

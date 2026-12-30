@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { cn } from '@renderer/lib/utils';
 import { getMetadataAutoFetchKey } from '@renderer/lib/metadataAutoFetch';
 import { readValidClipboardUrl } from '@renderer/lib/urlInput';
 import { useDisplayMetadata } from '@renderer/hooks/useDisplayMetadata';
@@ -21,15 +20,10 @@ import { UrlInput } from '../ui/UrlInput';
 import { ProviderMenu } from './ProviderMenu';
 import { SearchResults } from './SearchResults';
 
-export function SearchBar({
-  compact,
-  isWindows
-}: {
-  compact: boolean;
-  isWindows: boolean;
-}): React.JSX.Element {
+export function SearchBar({ isWindows }: { isWindows: boolean }): React.JSX.Element {
   const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
+  const lastFetchKey = useRef<string | null>(null);
   const listId = useId();
   const [active, highlight] = useState<string>();
   const [composition, setComposition] = useState<string>();
@@ -41,26 +35,41 @@ export function SearchBar({
   const metadata = useDisplayMetadata();
   const saved = target?.type === 'queue' || target?.type === 'history';
   const link = saved ? (metadata?.webpageUrl ?? metadata?.url ?? '') : url;
-  const value = compact ? link : (search.draft ?? link);
+  const value = search.draft ?? link;
   const kind = classifyInput(value);
   const empty = kind === 'empty';
   const { clipboardUrl, refreshClipboard } = useClipboardUrl(empty);
   const isLink = kind === 'url';
   const autoFetchKey =
     !saved && classifyInput(url) === 'url' ? getMetadataAutoFetchKey(url, settings) : null;
-  const placeholder = t(compact ? 'search.placeholder' : 'mediaSearch.placeholder');
+  const placeholder = t('mediaSearch.placeholder');
   const visible =
-    !compact &&
     search.open &&
     !isLink &&
-    (kind === 'query' || (empty && search.settings.recent.length > 0) || search.saveFailed);
+    (kind === 'query' ||
+      (empty && settings?.rememberRecentSearches !== false && search.settings.recent.length > 0) ||
+      search.saveFailed);
+
+  useEffect(() => {
+    if (!settings?.autoPasteLinks || !empty || saved) return;
+    return window.cosmo.clipboard.onLink((link) => {
+      // Never replace a draft while the user is typing.
+      if (document.activeElement?.matches('input,textarea,[contenteditable=true]')) return;
+      commitLink(link);
+    });
+  }, [settings?.autoPasteLinks, empty, saved]);
 
   useEffect(() => {
     if (!autoFetchKey) return;
     const timer = window.setTimeout(() => {
       const current = useSettingsStore.getState().settings;
       const video = useVideoStore.getState();
-      if (current && video.url === url) void video.fetchMetadata(current);
+      if (!current || video.url !== url) return;
+      // Returning from Queue or History should keep the existing preview and its export edits.
+      if (lastFetchKey.current === autoFetchKey && (video.metadata || video.activeRequestId))
+        return;
+      lastFetchKey.current = autoFetchKey;
+      void video.fetchMetadata(current);
     }, 600);
     return () => window.clearTimeout(timer);
   }, [autoFetchKey, url]);
@@ -73,29 +82,25 @@ export function SearchBar({
     });
   }, [isWindows]);
 
-  useEffect(() => {
-    if (compact) useSearchStore.getState().dismiss();
-  }, [compact]);
-
   function change(next: string): void {
     highlight(undefined);
-    const shortcut = compact ? undefined : getSearchShortcut(next);
+    const shortcut = getSearchShortcut(next);
     const text = shortcut?.query ?? next;
-    if (compact || classifyInput(text) === 'url') commitLink(text);
+    if (classifyInput(text) === 'url') commitLink(text);
     else search.edit(text, shortcut?.provider);
   }
 
   function focusInput(): void {
     input.current?.focus();
-    if (!compact && !isLink) search.focus();
+    if (!isLink) search.focus();
   }
 
   function clear(): void {
-    if (compact || search.draft === null) commitLink('');
+    if (search.draft === null) commitLink('');
     else search.edit('');
     highlight(undefined);
     input.current?.focus();
-    if (!compact) search.focus();
+    search.focus();
   }
 
   async function paste(): Promise<void> {
@@ -135,7 +140,7 @@ export function SearchBar({
   }
 
   function keyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
-    if (compact || event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') {
       if (visible) event.preventDefault();
       search.dismiss();
@@ -171,7 +176,7 @@ export function SearchBar({
 
   return (
     <div
-      className="no-drag relative h-full min-w-0 flex-1"
+      className="[-webkit-app-region:no-drag] relative h-full min-w-0 flex-1"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
           search.dismiss();
@@ -179,25 +184,16 @@ export function SearchBar({
         }
       }}
     >
-      <InputGroup
-        className={cn(
-          'no-drag select-text w-full h-full bg-foreground/5!',
-          compact && 'rounded-s-none rounded-e-none border-x-0'
-        )}
-      >
-        {!compact && (
-          <>
-            <ProviderMenu url={isLink ? value : undefined} focusInput={focusInput} />
-            <Separator orientation="vertical" className="my-2.5" />
-          </>
-        )}
+      <InputGroup className="[-webkit-app-region:no-drag] select-text w-full h-full bg-foreground/5!">
+        <ProviderMenu url={isLink ? value : undefined} focusInput={focusInput} />
+        <Separator orientation="vertical" className="my-2.5" />
         <UrlInput
           ref={input}
           id="inline-end-input"
-          type={compact ? 'url' : 'text'}
-          role={compact ? undefined : 'combobox'}
-          aria-autocomplete={compact ? undefined : 'list'}
-          aria-expanded={compact ? undefined : visible}
+          type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={visible}
           aria-controls={visible ? listId : undefined}
           aria-activedescendant={visible ? active : undefined}
           autoComplete="off"
@@ -205,7 +201,7 @@ export function SearchBar({
           placeholder={placeholder}
           aria-label={placeholder}
           highlightUrl={isLink}
-          className={compact ? undefined : 'ps-3'}
+          className="ps-3"
           value={composition ?? value}
           onChange={(event) => {
             if ((event.nativeEvent as InputEvent).isComposing)
@@ -225,7 +221,7 @@ export function SearchBar({
           onKeyDown={keyDown}
           onFocus={() => {
             void refreshClipboard();
-            if (!compact && !isLink) search.focus();
+            if (!isLink) search.focus();
           }}
           onClick={focusInput}
           onCompositionEnd={(event) => {
@@ -234,7 +230,7 @@ export function SearchBar({
           }}
         />
         <InputGroupAddon align="inline-end" className="gap-0 p-0 px-2">
-          {!compact && kind === 'query' && (
+          {kind === 'query' && (
             <Button
               type="button"
               icon={search.loading ? 'spinner' : 'search'}

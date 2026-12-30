@@ -1,9 +1,5 @@
 import { Button } from '@renderer/components/v2/ui/Button';
-import DownloadButton from '@renderer/components/v2/ui/DownloadButton';
-import { Icon } from '@renderer/components/v2/ui/Icon';
-import { Thumbnail } from '@renderer/components/v2/ui/Thumbnail';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
-import { useSummaryMedia } from '@renderer/v2/useSummaryMedia';
 import { cn } from 'cn';
 import { SearchBar } from '../search/SearchBar';
 import { useTranslation } from 'react-i18next';
@@ -13,7 +9,6 @@ export default function AppHeader(): React.JSX.Element {
   const settings = useSettingsStore((state) => state.settings);
   const updateSettings = useSettingsStore((state) => state.update);
   const environment = useSettingsStore((state) => state.environment);
-  const { metadata: summaryMetadata } = useSummaryMedia();
   const isMac = environment?.platform === 'darwin';
   const isWindows = environment?.platform === 'win32';
   const compactMode = settings?.compactMode ?? false;
@@ -35,33 +30,17 @@ export default function AppHeader(): React.JSX.Element {
   return (
     <header
       className={cn(
-        'grid h-[64px] items-center p-2',
+        'grid h-16 grid-cols-[1fr_3fr_1fr] items-center p-2 [-webkit-app-region:drag]',
         // Without native caption events, let the first click reach the focused input's document.
-        !isWindows && 'group/titlebar has-[input:focus]:no-drag',
-        compactMode
-          ? isMac
-            ? 'no-drag grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-2'
-            : 'no-drag grid-cols-[auto_minmax(0,1fr)_1.5rem] gap-2'
-          : 'drag grid-cols-[1fr_3fr_1fr] justify-center'
+        !isWindows && 'has-[input:focus]:[-webkit-app-region:no-drag]'
       )}
-      style={
-        compactMode
-          ? {
-              paddingLeft: isMac ? 104 : 'calc(env(titlebar-area-x, 0px) + 8px)',
-              paddingRight: isMac
-                ? 8
-                : 'calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)) + 8px)'
-            }
-          : undefined
-      }
       aria-label="Window title bar"
     >
       <div
         className={cn(
-          'flex items-center text-muted-foreground',
-          !compactMode && 'col-start-1!',
-          compactMode && 'row-start-1',
-          isMac ? 'col-start-3 flex-row-reverse' : 'col-start-1'
+          'row-start-1 flex items-center text-muted-foreground',
+          compactMode && isMac ? 'col-start-3' : 'col-start-1',
+          isMac && 'flex-row-reverse'
         )}
       >
         <Button
@@ -70,7 +49,7 @@ export default function AppHeader(): React.JSX.Element {
           variant="ghost"
           tooltip={t('actions.pin')}
           onClick={() => void toggleAlwaysOnTop()}
-          className="no-drag"
+          className="[-webkit-app-region:no-drag]"
         />
         <Button
           icon={settings?.compactMode ? 'expanded' : 'compact'}
@@ -81,34 +60,12 @@ export default function AppHeader(): React.JSX.Element {
           aria-pressed={settings?.compactMode ?? false}
           disabled={!settings}
           onClick={() => void toggleCompactMode()}
-          className="no-drag"
+          className="[-webkit-app-region:no-drag]"
         />
       </div>
       <div className="col-start-2 row-start-1 flex h-full min-w-0">
-        {compactMode && (
-          <Thumbnail
-            src={summaryMetadata?.thumbnail}
-            duration={summaryMetadata?.duration}
-            size="xs"
-            className="rounded-e-none"
-          />
-        )}
-        <SearchBar compact={compactMode} isWindows={isWindows} />
-        {compactMode && <DownloadButton compact />}
+        <SearchBar isWindows={isWindows} />
       </div>
-      {compactMode && (
-        <div
-          data-slot="window-drag-handle"
-          title="Drag window"
-          aria-hidden="true"
-          className={cn(
-            'drag row-start-1 flex h-full items-center justify-center text-muted-foreground/50 group-has-[input:focus]/titlebar:no-drag',
-            isMac ? 'col-start-1' : 'col-start-3'
-          )}
-        >
-          <Icon name="move" className="size-4" />
-        </div>
-      )}
     </header>
   );
 }

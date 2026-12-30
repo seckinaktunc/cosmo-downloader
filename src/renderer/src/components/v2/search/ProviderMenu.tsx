@@ -65,7 +65,8 @@ export function ProviderMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
-        className="w-56 border bg-popover/95 text-sm backdrop-blur-xl"
+        className="w-56 border bg-popover/95 text-sm backdrop-blur-xl [scrollbar-width:thin]"
+        collisionPadding={8}
         alignOffset={-5}
         sideOffset={10}
         onCloseAutoFocus={(event) => {

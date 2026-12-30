@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@renderer/lib/utils';
 import { useSearchStore } from '@renderer/v2/searchStore';
+import { useSettingsStore } from '@renderer/stores/settingsStore';
 import {
   MAX_QUERY_LENGTH,
   SEARCH_PROVIDERS,
@@ -42,6 +43,7 @@ function LoadingResults(): React.JSX.Element {
 export function SearchResults({ id, active, highlight, select }: ResultsProps): React.JSX.Element {
   const { t } = useTranslation();
   const search = useSearchStore();
+  const showRecent = useSettingsStore((state) => state.settings?.rememberRecentSearches !== false);
   const { settings, query, online, local, loading, error } = search;
   const updatingLocal = search.localQuery !== query;
   const platform = getSearchProvider(settings);
@@ -108,7 +110,7 @@ export function SearchResults({ id, active, highlight, select }: ResultsProps): 
       id={id}
       role="listbox"
       aria-label={t('mediaSearch.results')}
-      className="no-drag absolute inset-x-0 top-full z-50 mt-2 max-h-[min(36rem,calc(100vh-5rem))] divide-y overflow-y-auto overscroll-contain rounded-lg border bg-popover/95 text-sm text-popover-foreground shadow-xl backdrop-blur-xl [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent] animate-in fade-in-0 slide-in-from-top-1 duration-150"
+      className="[-webkit-app-region:no-drag] absolute inset-x-0 top-full z-50 mt-2 max-h-[min(36rem,calc(100vh-4.5rem))] divide-y overflow-y-auto overscroll-contain rounded-lg border bg-popover/95 text-sm text-popover-foreground shadow-xl backdrop-blur-xl [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent] animate-in fade-in-0 slide-in-from-top-1 duration-150"
       onMouseDown={(event) => event.preventDefault()}
     >
       {search.saveFailed && (
@@ -116,7 +118,7 @@ export function SearchResults({ id, active, highlight, select }: ResultsProps): 
           {t('mediaSearch.saveFailed')}
         </p>
       )}
-      {!query && !search.draft?.trim() && settings.recent.length > 0 && (
+      {showRecent && !query && !search.draft?.trim() && settings.recent.length > 0 && (
         <div role="group" aria-label={t('mediaSearch.recent')} className="p-1.5">
           <div className={cn(titleClass, 'justify-between pe-0')}>
             {t('mediaSearch.recent')}
