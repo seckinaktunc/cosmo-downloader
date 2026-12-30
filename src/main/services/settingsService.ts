@@ -1,10 +1,32 @@
 import { app } from 'electron';
 import { join } from 'path';
-import { createDefaultSettings } from '../../shared/defaults';
-import type { AppSettings, PreferencesSectionsExpanded, SettingsUpdate } from '../../shared/types';
+import {
+  createDefaultSettings,
+  createDefaultPreferencesSectionsExpanded,
+  DEFAULT_HISTORY_VISIBILITY
+} from '../../shared/defaults';
+import { exportOptions, type ExportPreferences } from '../../shared/exportPreferences';
+import type { AppSettings, ResetPreferencesResult, SettingsUpdate } from '../../shared/types';
 import { BufferedJsonFile, loadJsonFileState } from '../utils/jsonFileState';
 
 const SETTINGS_FILE = 'settings.json';
+
+export function createResetPreferences(
+  current: AppSettings,
+  library: ExportPreferences
+): ResetPreferencesResult {
+  return {
+    settings: {
+      ...createDefaultSettings(current.defaultDownloadLocation),
+      lastAutomaticUpdateCheckAt: current.lastAutomaticUpdateCheckAt,
+      lastNotifiedAppVersion: current.lastNotifiedAppVersion,
+      lastMediaTab: current.lastMediaTab,
+      compactMode: current.compactMode,
+      alwaysOnTop: current.alwaysOnTop
+    },
+    exportPreferences: { lastUsed: exportOptions(null), presets: library.presets }
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value != null && !Array.isArray(value);
@@ -26,18 +48,20 @@ function normalizeHistoryLimitItems(value: unknown, fallback: number): number {
   return Math.min(5000, Math.max(1, Math.round(value)));
 }
 
-function mergePreferencesSectionsExpanded(
-  defaults: PreferencesSectionsExpanded,
+function mergeBooleanSettings<K extends string>(
+  defaults: Record<K, boolean>,
   saved: unknown
-): PreferencesSectionsExpanded {
+): Record<K, boolean> {
   if (!isRecord(saved)) {
     return defaults;
   }
 
-  return {
-    general: typeof saved.general === 'boolean' ? saved.general : defaults.general,
-    metadata: typeof saved.metadata === 'boolean' ? saved.metadata : defaults.metadata
-  };
+  const result = { ...defaults };
+  for (const key of Object.keys(defaults) as K[]) {
+    const value = saved[key];
+    if (typeof value === 'boolean') result[key] = value;
+  }
+  return result;
 }
 
 export function mergeSettings(defaults: AppSettings, saved: unknown): AppSettings {
@@ -45,7 +69,72 @@ export function mergeSettings(defaults: AppSettings, saved: unknown): AppSetting
     return defaults;
   }
 
+  const input = saved;
+  function flag(key: keyof AppSettings): boolean {
+    return typeof input[key] === 'boolean' ? input[key] : defaults[key] === true;
+  }
+  function number(key: keyof AppSettings, min: number, max: number, scale = 1): number {
+    const value = input[key];
+    return typeof value === 'number' && Number.isFinite(value)
+      ? Math.min(max, Math.max(min, Math.round(value * scale) / scale))
+      : Number(defaults[key]);
+  }
+  function choice<K extends keyof AppSettings>(key: K, options: AppSettings[K][]): AppSettings[K] {
+    return options.find((v) => input[key] === v) ?? defaults[key];
+  }
+
   return {
+    launchAtStartup: flag('launchAtStartup'),
+    startMinimized: flag('startMinimized'),
+    closeToTray: flag('closeToTray'),
+    ambientLightIntensity: number('ambientLightIntensity', 0, 100),
+    windowTransparency: number('windowTransparency', 0, 50),
+    reduceMotion: choice('reduceMotion', ['system', 'on', 'off']),
+    fileNameTemplate:
+      typeof saved.fileNameTemplate === 'string' && saved.fileNameTemplate.trim()
+        ? saved.fileNameTemplate.trim().slice(0, 240)
+        : defaults.fileNameTemplate,
+    rememberLastDownloadLocation: flag('rememberLastDownloadLocation'),
+    defaultExportPreset:
+      typeof saved.defaultExportPreset === 'string' && saved.defaultExportPreset.trim()
+        ? saved.defaultExportPreset.slice(0, 200)
+        : defaults.defaultExportPreset,
+    speedLimitMbps: number('speedLimitMbps', 0, 10000, 10),
+    simultaneousDownloads: number('simultaneousDownloads', 1, 5),
+    retryFailedDownloads: number('retryFailedDownloads', 0, 5),
+    preventSleep: flag('preventSleep'),
+    removeCompletedItems: flag('removeCompletedItems'),
+    duplicateQueueItems: choice('duplicateQueueItems', ['ask', 'allow', 'skip']),
+    newItemsPosition: choice('newItemsPosition', ['top', 'bottom']),
+    desktopNotifications: flag('desktopNotifications'),
+    notifyWhen: mergeBooleanSettings(
+      defaults.notifyWhen ?? { completed: true, failed: true, cancelled: false },
+      saved.notifyWhen
+    ),
+    taskbarProgress: flag('taskbarProgress'),
+    defaultSearchPlatform: choice('defaultSearchPlatform', [
+      'last',
+      'youtube',
+      'youtubeMusic',
+      'soundcloud'
+    ]),
+    rememberRecentSearches: flag('rememberRecentSearches'),
+    maxRecentSearches: number('maxRecentSearches', 1, 100),
+    autoPasteLinks: flag('autoPasteLinks'),
+    recordHistory: flag('recordHistory'),
+    historyRetentionDays: choice('historyRetentionDays', [0, 7, 30, 90]),
+    autoUpdateEngine: flag('autoUpdateEngine'),
+    gpuVideoEncoding: choice('gpuVideoEncoding', [
+      'auto',
+      'cpu',
+      'nvenc',
+      'qsv',
+      'amf',
+      'videotoolbox',
+      'vaapi'
+    ]),
+    preferredVideoCodec: choice('preferredVideoCodec', ['auto', 'av1', 'h264', 'h265', 'vp9']),
+    logRetentionDays: choice('logRetentionDays', [0, 1, 7, 30, 90]),
     hardwareAcceleration:
       typeof saved.hardwareAcceleration === 'boolean'
         ? saved.hardwareAcceleration
@@ -75,14 +164,23 @@ export function mergeSettings(defaults: AppSettings, saved: unknown): AppSetting
       typeof saved.lastDownloadDirectory === 'string' && saved.lastDownloadDirectory.length > 0
         ? saved.lastDownloadDirectory
         : defaults.lastDownloadDirectory,
-    interfaceLanguage:
-      typeof saved.interfaceLanguage === 'string' && saved.interfaceLanguage.length > 0
-        ? saved.interfaceLanguage
-        : defaults.interfaceLanguage,
-    cookiesBrowser:
-      typeof saved.cookiesBrowser === 'string'
-        ? (saved.cookiesBrowser as AppSettings['cookiesBrowser'])
-        : defaults.cookiesBrowser,
+    interfaceLanguage: choice('interfaceLanguage', ['en_US', 'tr_TR', 'zh_CN']),
+    theme:
+      saved.theme === 'light' || saved.theme === 'dark' || saved.theme === 'system'
+        ? saved.theme
+        : defaults.theme,
+    cookiesBrowser: choice('cookiesBrowser', [
+      'none',
+      'chrome',
+      'chromium',
+      'edge',
+      'firefox',
+      'brave',
+      'opera',
+      'vivaldi',
+      'safari',
+      'whale'
+    ]),
     alwaysOnTop: typeof saved.alwaysOnTop === 'boolean' ? saved.alwaysOnTop : defaults.alwaysOnTop,
     compactMode: typeof saved.compactMode === 'boolean' ? saved.compactMode : defaults.compactMode,
     ambientLightEnabled:
@@ -102,8 +200,12 @@ export function mergeSettings(defaults: AppSettings, saved: unknown): AppSetting
       saved.historyLimitItems,
       defaults.historyLimitItems
     ),
-    preferencesSectionsExpanded: mergePreferencesSectionsExpanded(
-      defaults.preferencesSectionsExpanded,
+    historyVisibility: mergeBooleanSettings(
+      defaults.historyVisibility ?? DEFAULT_HISTORY_VISIBILITY,
+      saved.historyVisibility
+    ),
+    preferencesSectionsExpanded: mergeBooleanSettings(
+      { ...createDefaultPreferencesSectionsExpanded(), ...defaults.preferencesSectionsExpanded },
       saved.preferencesSectionsExpanded
     )
   };

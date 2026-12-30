@@ -49,13 +49,58 @@ export type CookieBrowserOption = {
   exists: boolean;
 };
 
-export type PreferencesSection = 'general' | 'metadata';
+export type PreferencesSection =
+  | 'general'
+  | 'metadata'
+  | 'appearance'
+  | 'downloads'
+  | 'queue'
+  | 'notifications'
+  | 'search'
+  | 'history'
+  | 'updates'
+  | 'advanced';
 
-export type PreferencesSectionsExpanded = Record<PreferencesSection, boolean>;
+export type PreferencesSectionsExpanded = Record<'general' | 'metadata', boolean> &
+  Partial<Record<PreferencesSection, boolean>>;
+
+export type HistoryVisibilityCategory = 'downloaded' | 'fetched' | 'failed' | 'cancelled';
+export type HistoryVisibility = Record<HistoryVisibilityCategory, boolean>;
 
 export type MediaTab = 'history' | 'queue';
+export type Theme = 'light' | 'dark' | 'system';
+export type NotificationEvents = Record<'completed' | 'failed' | 'cancelled', boolean>;
 
 export type AppSettings = {
+  launchAtStartup?: boolean;
+  startMinimized?: boolean;
+  closeToTray?: boolean;
+  ambientLightIntensity?: number;
+  windowTransparency?: number;
+  reduceMotion?: 'system' | 'on' | 'off';
+  fileNameTemplate?: string;
+  rememberLastDownloadLocation?: boolean;
+  defaultExportPreset?: string;
+  speedLimitMbps?: number;
+  simultaneousDownloads?: number;
+  retryFailedDownloads?: number;
+  preventSleep?: boolean;
+  removeCompletedItems?: boolean;
+  duplicateQueueItems?: 'ask' | 'allow' | 'skip';
+  newItemsPosition?: 'top' | 'bottom';
+  desktopNotifications?: boolean;
+  notifyWhen?: NotificationEvents;
+  taskbarProgress?: boolean;
+  defaultSearchPlatform?: 'last' | import('./search').SearchProvider;
+  rememberRecentSearches?: boolean;
+  maxRecentSearches?: number;
+  autoPasteLinks?: boolean;
+  recordHistory?: boolean;
+  historyRetentionDays?: 0 | 7 | 30 | 90;
+  autoUpdateEngine?: boolean;
+  gpuVideoEncoding?: 'auto' | 'cpu' | 'nvenc' | 'qsv' | 'amf' | 'videotoolbox' | 'vaapi';
+  preferredVideoCodec?: Exclude<VideoCodec, 'prores'>;
+  logRetentionDays?: 0 | 1 | 7 | 30 | 90;
   hardwareAcceleration: boolean;
   automaticUpdates: boolean;
   lastAutomaticUpdateCheckAt?: string;
@@ -64,6 +109,7 @@ export type AppSettings = {
   defaultDownloadLocation: string;
   lastDownloadDirectory?: string;
   interfaceLanguage: string;
+  theme?: Theme;
   cookiesBrowser: CookieBrowser;
   alwaysOnTop: boolean;
   compactMode: boolean;
@@ -72,10 +118,16 @@ export type AppSettings = {
   clipboardPrefetchEnabled: boolean;
   cacheLimitMb: number;
   historyLimitItems: number;
+  historyVisibility?: HistoryVisibility;
   preferencesSectionsExpanded: PreferencesSectionsExpanded;
 };
 
 export type SettingsUpdate = Partial<AppSettings>;
+
+export type ResetPreferencesResult = {
+  settings: AppSettings;
+  exportPreferences: import('./exportPreferences').ExportPreferences;
+};
 
 export type CompactModeRequest = { enabled: false } | { enabled: true; contentHeight: number };
 
