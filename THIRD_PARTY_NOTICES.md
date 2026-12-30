@@ -40,8 +40,9 @@ The exact npm versions are recorded in [package-lock.json](package-lock.json).
 
 React, React DOM, Zustand, i18next, react-i18next, Electron Toolkit utilities,
 electron-log, electron-updater, Radix Slot, clsx, tailwind-merge, Tailwind CSS,
-shadcn CSS utilities, Iconify React, and Tabler Icons use MIT licenses. Class
-Variance Authority uses Apache-2.0. Space Grotesk uses SIL Open Font License 1.1.
+shadcn CSS utilities, shadcn/ui Message Scroller (`@shadcn/react`), Iconify React,
+and Tabler Icons use MIT licenses. Class Variance Authority uses Apache-2.0.
+Space Grotesk uses SIL Open Font License 1.1.
 The flag icon collection uses MIT and the SVG Logos collection uses CC0-1.0.
 Trademarks remain with their respective owners. Their notices and those of
 bundled npm dependencies are collected
