@@ -25,11 +25,12 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const resourcesDir = join(root, 'resources', 'bin');
 
-const YTDLP_VERSION = '2026.10.26';
-const DENO_VERSION = '2.9.8';
-const FFMPEG_VERSION = '9.1';
-// The Linux provider currently publishes release builds through the 9.0 branch.
-const LINUX_FFMPEG_BRANCH = '9.0';
+const {
+  ytDlp: YTDLP_VERSION,
+  deno: DENO_VERSION,
+  ffmpeg: FFMPEG_VERSION,
+  linuxFFmpeg: LINUX_FFMPEG_BRANCH
+} = JSON.parse(readFileSync(join(root, 'src', 'shared', 'binaryVersions.json'), 'utf8'));
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const DOWNLOAD_ATTEMPTS = 3;
 const MAX_REDIRECTS = 10;

@@ -10,7 +10,7 @@
 
 ### Changed
 
-- Updated yt-dlp to 2026.10.26 and Deno to 2.9.8.
+- Updated yt-dlp to 2026.12.12 and Deno to 2.9.8.
 - Updated FFmpeg and ffprobe to 9.1 on Windows and macOS; switched Linux to maintained GPL builds of the 9.0 release branch (glibc 2.28+ / kernel 4.18+).
 - Updated npm dependencies within their existing compatibility ranges and refreshed the lockfile.
 - Added third-party notices, bundled license texts, npm license generation, and packaged license resources; clarified that the custom non-commercial license covers original Cosmo materials.

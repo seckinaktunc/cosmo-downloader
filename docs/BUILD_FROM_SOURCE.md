@@ -22,7 +22,7 @@ npm run download:binaries:current
 
 ### Bundled tool versions
 
-The downloader currently uses yt-dlp **2026.10.26**, Deno **2.9.8**, and FFmpeg / ffprobe **9.1** on Windows and macOS. Linux uses the maintained **9.0 release branch** from FFmpeg-Builds, replacing the old John Van Sickle 7.0.2 builds. Linux binaries require **glibc 2.28+ and kernel 4.18+**. Release packaging currently targets Windows x64, Linux x64, and macOS x64 / ARM64; the downloader also has Windows ARM64 and Linux ARM64 manifests. Windows ARM64 uses x64 yt-dlp / FFmpeg under emulation and native Deno.
+The downloader currently uses yt-dlp **2026.12.12**, Deno **2.9.8**, and FFmpeg / ffprobe **9.1** on Windows and macOS. Linux uses the maintained **9.0 release branch** from FFmpeg-Builds, replacing the old John Van Sickle 7.0.2 builds. Linux binaries require **glibc 2.28+ and kernel 4.18+**. Release packaging currently targets Windows x64, Linux x64, and macOS x64 / ARM64; the downloader also has Windows ARM64 and Linux ARM64 manifests. Windows ARM64 uses x64 yt-dlp / FFmpeg under emulation and native Deno.
 
 Downloads are cached by source URL in `resources/bin/<platform-arch>/.downloads.json`. Changing a pinned version or provider refreshes the affected binaries automatically. Existing files without cache metadata are downloaded again once. Use `--force` to refresh a rolling upstream build, repair a cached binary, or restore provider notices:
 

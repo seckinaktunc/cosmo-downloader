@@ -11,7 +11,7 @@ media tools as separate executables.
 
 | Component                               | Version / source                                                                                        | License                                                                                                                                                                             |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| yt-dlp                                  | [2026.10.26](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.10.26)                                  | Source: Unlicense. The bundled PyInstaller executables contain GPLv3+ code and are distributed under GPLv3+.                                                                        |
+| yt-dlp                                  | [2026.12.12](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12)                                  | Source: Unlicense. The bundled PyInstaller executables contain GPLv3+ code and are distributed under GPLv3+.                                                                        |
 | Deno                                    | [2.9.8](https://github.com/denoland/deno/releases/tag/v2.9.8)                                           | MIT, with additional notices for included dependencies.                                                                                                                             |
 | FFmpeg and ffprobe, Windows             | [9.1, Gyan essentials](https://github.com/GyanD/codexffmpeg/releases/tag/9.1)                           | GPLv3-enabled static builds. Windows ARM64 currently uses the x64 media executables through Windows emulation and a native ARM64 Deno runtime.                                      |
 | FFmpeg and ffprobe, Linux               | [9.0 release branch, FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/latest) | GPL-enabled static builds for x64 / ARM64. This is the newest release branch supplied by this provider at review time; its rolling builds can include fixes after a tagged release. |
@@ -50,7 +50,7 @@ which also runs during builds.
 
 ## Source and redistribution
 
-For yt-dlp, use the [tagged source](https://github.com/yt-dlp/yt-dlp/tree/2026.10.26)
+For yt-dlp, use the [tagged source](https://github.com/yt-dlp/yt-dlp/tree/2026.12.12)
 and the dependency source references in its third-party license file. Deno's
 [tagged source](https://github.com/denoland/deno/tree/v2.9.8) includes its runtime
 and dependency build configuration.
