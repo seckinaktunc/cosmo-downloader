@@ -11,6 +11,7 @@ import type {
 import type {
   AppEnvironment,
   AppSettings,
+  ResetPreferencesResult,
   CancelMetadataRequest,
   FetchMetadataResponse,
   ChooseOutputPathRequest,
@@ -18,8 +19,10 @@ import type {
   CompactModeRequest,
   CookieBrowserOption,
   DownloadLogAppend,
+  DownloadLogRequest,
   DownloadLogReadRequest,
   DownloadLogReadResult,
+  MediaLogSource,
   HistoryChangedEvent,
   HistoryExportSettingsUpdateRequest,
   HistoryListRequest,
@@ -36,6 +39,8 @@ import type {
   MetadataFetchLifecycleEvent,
   OpenPathRequest,
   QueueAddRequest,
+  QueueAddPlaylistRequest,
+  QueueAddPlaylistResult,
   QueueBulkRequest,
   QueueExportSettingsUpdateRequest,
   QueueItemRequest,
@@ -71,11 +76,13 @@ export type CosmoApi = {
     getExportPreferences: () => Promise<IpcResult<ExportPreferences>>;
     saveExportPreferences: (preferences: ExportPreferences) => Promise<IpcResult<null>>;
     update: (update: SettingsUpdate) => Promise<IpcResult<AppSettings>>;
+    reset: () => Promise<IpcResult<ResetPreferencesResult>>;
     chooseOutputPath: (
       request: ChooseOutputPathRequest
     ) => Promise<IpcResult<ChooseOutputPathResult | null>>;
   };
   clipboard: {
+    onLink: (listener: (url: string) => void) => () => void;
     readText: () => Promise<IpcResult<string>>;
     writeText: (text: string) => Promise<IpcResult<null>>;
   };
@@ -107,17 +114,21 @@ export type CosmoApi = {
     onState: (listener: (progress: DownloadProgress) => void) => Unsubscribe;
   };
   logs: {
+    latest: () => Promise<IpcResult<MediaLogSource | null>>;
     read: (request: DownloadLogReadRequest) => Promise<IpcResult<DownloadLogReadResult>>;
+    copyAll: (request: DownloadLogRequest) => Promise<IpcResult<null>>;
     onAppend: (listener: (append: DownloadLogAppend) => void) => Unsubscribe;
+    onReset: (listener: (logPath: string) => void) => Unsubscribe;
   };
   queue: {
     get: () => Promise<IpcResult<QueueSnapshot>>;
     add: (request: QueueAddRequest) => Promise<IpcResult<QueueSnapshot>>;
+    addPlaylist: (request: QueueAddPlaylistRequest) => Promise<IpcResult<QueueAddPlaylistResult>>;
     start: () => Promise<IpcResult<QueueSnapshot>>;
     pause: () => Promise<IpcResult<QueueSnapshot>>;
     resume: () => Promise<IpcResult<QueueSnapshot>>;
-    cancelActive: () => Promise<IpcResult<QueueSnapshot>>;
-    skipActive: () => Promise<IpcResult<QueueSnapshot>>;
+    cancelActive: (expectedIds?: string[]) => Promise<IpcResult<QueueSnapshot>>;
+    skipActive: (itemId?: string) => Promise<IpcResult<QueueSnapshot>>;
     remove: (request: QueueItemRequest) => Promise<IpcResult<QueueSnapshot>>;
     removeMany: (request: QueueBulkRequest) => Promise<IpcResult<QueueSnapshot>>;
     reorder: (request: QueueReorderRequest) => Promise<IpcResult<QueueSnapshot>>;
@@ -150,6 +161,9 @@ export type CosmoApi = {
     onChanged: (listener: (event: HistoryChangedEvent) => void) => Unsubscribe;
   };
   updates: {
+    checkEngine: (
+      action: import('../shared/engineUpdate').EngineUpdateAction
+    ) => Promise<IpcResult<import('../shared/engineUpdate').EngineUpdateState>>;
     getState: () => Promise<IpcResult<UpdateState>>;
     checkNow: () => Promise<IpcResult<UpdateState>>;
     download: () => Promise<IpcResult<UpdateState>>;
@@ -201,10 +215,12 @@ const api: CosmoApi = {
     saveExportPreferences: (preferences) =>
       invoke(IPC_CHANNELS.settings.saveExportPreferences, preferences),
     update: (update) => invoke<AppSettings>(IPC_CHANNELS.settings.update, update),
+    reset: () => invoke<ResetPreferencesResult>(IPC_CHANNELS.settings.reset),
     chooseOutputPath: (request) =>
       invoke<ChooseOutputPathResult | null>(IPC_CHANNELS.settings.chooseOutputPath, request)
   },
   clipboard: {
+    onLink: (listener) => subscribe<string>(IPC_CHANNELS.clipboard.link, listener),
     readText: () => invoke<string>(IPC_CHANNELS.clipboard.readText),
     writeText: (text) => invoke<null>(IPC_CHANNELS.clipboard.writeText, text)
   },
@@ -244,17 +260,23 @@ const api: CosmoApi = {
     onState: (listener) => subscribe<DownloadProgress>(IPC_CHANNELS.download.state, listener)
   },
   logs: {
+    latest: () => invoke<MediaLogSource | null>(IPC_CHANNELS.logs.latest),
     read: (request) => invoke<DownloadLogReadResult>(IPC_CHANNELS.logs.read, request),
-    onAppend: (listener) => subscribe<DownloadLogAppend>(IPC_CHANNELS.logs.append, listener)
+    copyAll: (request) => invoke<null>(IPC_CHANNELS.logs.copyAll, request),
+    onAppend: (listener) => subscribe<DownloadLogAppend>(IPC_CHANNELS.logs.append, listener),
+    onReset: (listener) => subscribe<string>(IPC_CHANNELS.logs.reset, listener)
   },
   queue: {
     get: () => invoke<QueueSnapshot>(IPC_CHANNELS.queue.get),
     add: (request) => invoke<QueueSnapshot>(IPC_CHANNELS.queue.add, request),
+    addPlaylist: (request) =>
+      invoke<QueueAddPlaylistResult>(IPC_CHANNELS.queue.addPlaylist, request),
     start: () => invoke<QueueSnapshot>(IPC_CHANNELS.queue.start),
     pause: () => invoke<QueueSnapshot>(IPC_CHANNELS.queue.pause),
     resume: () => invoke<QueueSnapshot>(IPC_CHANNELS.queue.resume),
-    cancelActive: () => invoke<QueueSnapshot>(IPC_CHANNELS.queue.cancelActive),
-    skipActive: () => invoke<QueueSnapshot>(IPC_CHANNELS.queue.skipActive),
+    cancelActive: (expectedIds) =>
+      invoke<QueueSnapshot>(IPC_CHANNELS.queue.cancelActive, expectedIds),
+    skipActive: (itemId) => invoke<QueueSnapshot>(IPC_CHANNELS.queue.skipActive, itemId),
     remove: (request) => invoke<QueueSnapshot>(IPC_CHANNELS.queue.remove, request),
     removeMany: (request) => invoke<QueueSnapshot>(IPC_CHANNELS.queue.removeMany, request),
     reorder: (request) => invoke<QueueSnapshot>(IPC_CHANNELS.queue.reorder, request),
@@ -287,6 +309,11 @@ const api: CosmoApi = {
     onChanged: (listener) => subscribe<HistoryChangedEvent>(IPC_CHANNELS.history.changed, listener)
   },
   updates: {
+    checkEngine: (action) =>
+      invoke<import('../shared/engineUpdate').EngineUpdateState>(
+        IPC_CHANNELS.updates.checkEngine,
+        action
+      ),
     getState: () => invoke<UpdateState>(IPC_CHANNELS.updates.getState),
     checkNow: () => invoke<UpdateState>(IPC_CHANNELS.updates.checkNow),
     download: () => invoke<UpdateState>(IPC_CHANNELS.updates.download),

@@ -12,11 +12,13 @@ export const IPC_CHANNELS = {
   settings: {
     get: 'settings:get',
     update: 'settings:update',
+    reset: 'settings:reset',
     getExportPreferences: 'settings:get-export-preferences',
     saveExportPreferences: 'settings:save-export-preferences',
     chooseOutputPath: 'settings:choose-output-path'
   },
   clipboard: {
+    link: 'clipboard:link',
     readText: 'clipboard:read-text',
     writeText: 'clipboard:write-text'
   },
@@ -55,6 +57,7 @@ export const IPC_CHANNELS = {
   queue: {
     get: 'queue:get',
     add: 'queue:add',
+    addPlaylist: 'queue:add-playlist',
     start: 'queue:start',
     pause: 'queue:pause',
     resume: 'queue:resume',
@@ -90,6 +93,7 @@ export const IPC_CHANNELS = {
   updates: {
     getState: 'updates:get-state',
     checkNow: 'updates:check-now',
+    checkEngine: 'updates:check-engine',
     download: 'updates:download',
     install: 'updates:install',
     state: 'updates:state',

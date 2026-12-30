@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import { existsSync, statSync } from 'fs';
 import { dirname, join, parse } from 'path';
 import { IPC_CHANNELS } from '../../shared/ipc';
@@ -6,6 +6,7 @@ import type { ExportPreferences } from '../../shared/exportPreferences';
 import type { LocalSearchRequest, SearchRequest, SearchSettings } from '../../shared/search';
 import type {
   AppEnvironment,
+  AppSettings,
   CancelMetadataRequest,
   ChooseOutputPathRequest,
   ChooseOutputPathResult,
@@ -16,6 +17,7 @@ import type {
   HistoryItemRequest,
   OpenPathRequest,
   QueueAddRequest,
+  QueueAddPlaylistRequest,
   QueueBulkRequest,
   QueueExportSettingsUpdateRequest,
   QueueItemRequest,
@@ -23,6 +25,7 @@ import type {
   QueueMoveRequest,
   QueueReorderRequest,
   DownloadLogReadRequest,
+  DownloadLogRequest,
   DownloadStartRequest,
   FetchMetadataRequest,
   IpcResult,
@@ -33,7 +36,7 @@ import type {
   WindowAction
 } from '../../shared/types';
 import { detectCookieBrowsers } from '../services/browserDetector';
-import { SettingsService } from '../services/settingsService';
+import { createResetPreferences, SettingsService } from '../services/settingsService';
 import { ExportPreferencesService } from '../services/exportPreferencesService';
 import { BinaryService } from '../services/binaryService';
 import { VideoMetadataService } from '../services/videoMetadataService';
@@ -44,7 +47,7 @@ import { SearchService } from '../services/searchService';
 import { getReleasePageUrl, UpdateService } from '../services/updateService';
 import { requestContinueWithoutUpdate } from '../services/splashController';
 import { createUniquePath } from '../services/filename';
-import { readDownloadLogTail } from '../services/logService';
+import { copyDownloadLog, latestMediaLog, readDownloadLogTail } from '../services/logService';
 import { VideoMetadataCoordinator } from '../services/videoMetadataCoordinator';
 import { CacheBudgetCoordinator } from '../services/cacheBudgetCoordinator';
 import {
@@ -56,6 +59,13 @@ import { ScrubPreviewService } from '../services/scrubPreviewService';
 import { fail, ok } from '../utils/ipcResult';
 import { CompactWindowController } from '../windows/compactWindowController';
 import { applyWindowMinimumHeight } from '../windows/windowHeight';
+import { DesktopPreferences, allowQueueItem } from '../services/desktopPreferences';
+import { EngineUpdateService } from '../services/engineUpdateService';
+import type { EngineUpdateAction } from '../../shared/engineUpdate';
+import { checkBundledComponents } from '../services/componentUpdates';
+import { expireLogs } from '../services/logRetention';
+import { setLaunchAtStartup } from '../services/startupService';
+import { downloadDirectory } from '../../shared/fileNaming';
 
 function getOpenablePath(targetPath: string): string | null {
   if (existsSync(targetPath) && statSync(targetPath).isDirectory()) {
@@ -69,11 +79,21 @@ function getOpenablePath(targetPath: string): string | null {
 export type RegisteredServices = {
   settingsService: SettingsService;
   updateService: UpdateService;
+  desktop?: DesktopPreferences;
+  engine?: EngineUpdateService;
 };
 
-export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): RegisteredServices {
+export function registerIpcHandlers({
+  fitWindowToMinimumHeight = false,
+  enablePreferences = false,
+  enableHistoryVisibility = false,
+  enablePlaylists = false
+} = {}): RegisteredServices {
   const compactWindows = new WeakMap<BrowserWindow, CompactWindowController>();
   const settingsService = new SettingsService();
+  if (enablePreferences) nativeTheme.themeSource = settingsService.get().theme ?? 'dark';
+  const preferences = (): AppSettings => settingsService.get();
+  const desktop = enablePreferences ? new DesktopPreferences(preferences) : undefined;
   const exportPreferences = new ExportPreferencesService(
     join(app.getPath('userData'), 'export-preferences.json')
   );
@@ -81,33 +101,69 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
     settingsService.get().cacheLimitMb * 1024 * 1024
   );
   const binaryService = new BinaryService();
+  const engine = enablePreferences ? new EngineUpdateService(binaryService) : undefined;
   const logsDirectory = join(app.getPath('userData'), 'logs');
-  const metadataService = new VideoMetadataService(binaryService, logsDirectory);
+  const metadataService = new VideoMetadataService(binaryService, logsDirectory, enablePlaylists);
   const metadataCoordinator = new VideoMetadataCoordinator(
     metadataService,
     () => settingsService.get(),
     logsDirectory,
     500,
     600,
-    cacheBudgetCoordinator
+    cacheBudgetCoordinator,
+    enablePreferences
+      ? (link) => {
+          for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed() && win.webContents.getURL().includes('v2.html'))
+              win.webContents.send(IPC_CHANNELS.clipboard.link, link);
+          }
+        }
+      : undefined
   );
   const scrubPreviewService = new ScrubPreviewService(cacheBudgetCoordinator);
-  const downloadService = new DownloadService(binaryService);
+  const downloadService = new DownloadService(binaryService, enablePreferences);
   const historyService = new HistoryService(
     undefined,
-    () => settingsService.get().historyLimitItems
+    () => settingsService.get().historyLimitItems,
+    enableHistoryVisibility ? () => settingsService.get().historyVisibility : undefined,
+    () => !enablePreferences || preferences().recordHistory !== false
   );
-  const queueService = new QueueService(downloadService, historyService);
+  const queueService = new QueueService(
+    downloadService,
+    historyService,
+    undefined,
+    metadataCoordinator,
+    desktop
+      ? {
+          getSettings: preferences,
+          onProgress: (item, progress) => desktop.report(item, progress),
+          onActivityChange: (count) => desktop.setActive(count)
+        }
+      : undefined
+  );
   const searchService = new SearchService(
     binaryService,
     queueService,
     historyService,
-    join(app.getPath('userData'), 'search.json')
+    join(app.getPath('userData'), 'search.json'),
+    enablePreferences ? () => preferences().maxRecentSearches ?? 10 : undefined
   );
   const updateService = new UpdateService(settingsService, {
+    allowDevelopmentChecks: enablePreferences,
     isMediaBusy: () => downloadService.isActive() || queueService.hasActiveItem()
   });
   metadataCoordinator.startClipboardWatcher();
+  const cleanup = (): void => {
+    historyService.expire(preferences().historyRetentionDays ?? 0);
+    void expireLogs(logsDirectory, preferences().logRetentionDays ?? 7);
+  };
+  if (enablePreferences) {
+    cleanup();
+    const timer = setInterval(cleanup, 3600000);
+    timer.unref();
+    app.once('before-quit', () => clearInterval(timer));
+    if (!app.isPackaged && preferences().automaticUpdates) void updateService.checkOnLaunch();
+  }
   let isFlushingOnQuit = false;
   app.on('before-quit', (event) => {
     if (isFlushingOnQuit) {
@@ -149,7 +205,15 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
   ipcMain.handle(IPC_CHANNELS.search.local, (_event, request: LocalSearchRequest) =>
     searchService.local(request)
   );
-  ipcMain.handle(IPC_CHANNELS.search.getSettings, () => ok(searchService.getSettings()));
+  ipcMain.handle(IPC_CHANNELS.search.getSettings, () => {
+    const search = searchService.getSettings();
+    const preferred = preferences().defaultSearchPlatform;
+    return ok(
+      enablePreferences && preferred && preferred !== 'last'
+        ? { ...search, provider: preferred }
+        : search
+    );
+  });
   ipcMain.handle(IPC_CHANNELS.search.saveSettings, (_event, settings: SearchSettings) =>
     searchService.saveSettings(settings)
   );
@@ -168,18 +232,71 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
     }
   );
 
-  ipcMain.handle(IPC_CHANNELS.settings.update, async (_event, update: SettingsUpdate) => {
+  const applySettings = async (update: SettingsUpdate): Promise<IpcResult<AppSettings>> => {
+    const previous = preferences();
+    if (
+      enablePreferences &&
+      typeof update.launchAtStartup === 'boolean' &&
+      update.launchAtStartup !== previous.launchAtStartup
+    ) {
+      try {
+        await setLaunchAtStartup(update.launchAtStartup);
+      } catch (error) {
+        return fail(
+          'UNKNOWN',
+          error instanceof Error ? error.message : 'Could not change launch at startup.'
+        );
+      }
+    }
     const settings = await settingsService.update(update);
+    if (enablePreferences) {
+      if (update.theme != null) nativeTheme.themeSource = settings.theme ?? 'dark';
+      if (update.historyRetentionDays != null || update.logRetentionDays != null) cleanup();
+      if (update.maxRecentSearches != null)
+        await searchService.saveSettings(searchService.getSettings());
+      if (update.simultaneousDownloads != null || update.removeCompletedItems != null)
+        queueService.applySettings();
+      if (
+        update.closeToTray != null ||
+        update.interfaceLanguage != null ||
+        update.preventSleep != null ||
+        update.taskbarProgress != null ||
+        update.alwaysOnTop != null
+      )
+        desktop?.apply();
+    }
     if (update.cacheLimitMb != null) {
       cacheBudgetCoordinator.setLimitBytes(settings.cacheLimitMb * 1024 * 1024);
     }
     if (update.historyLimitItems != null) {
       historyService.enforceLimit();
     }
-    if (update.automaticUpdates === true) {
+    if (enableHistoryVisibility && update.historyVisibility != null) {
+      historyService.refreshVisibility();
+    }
+    if (update.automaticUpdates === true && !previous.automaticUpdates) {
       void updateService.checkOnLaunch();
     }
     return ok(settings);
+  };
+
+  ipcMain.handle(IPC_CHANNELS.settings.update, (_event, update: SettingsUpdate) =>
+    applySettings(update)
+  );
+  ipcMain.handle(IPC_CHANNELS.settings.reset, async () => {
+    if (!enablePreferences) return fail('VALIDATION_ERROR', 'Preferences are unavailable.');
+    try {
+      const defaults = createResetPreferences(preferences(), exportPreferences.get());
+      const updated = await applySettings(defaults.settings);
+      if (!updated.ok) return updated;
+      await exportPreferences.save(defaults.exportPreferences);
+      return ok({ settings: updated.data, exportPreferences: exportPreferences.get() });
+    } catch (error) {
+      return fail(
+        'UNKNOWN',
+        error instanceof Error ? error.message : 'Unable to reset preferences.'
+      );
+    }
   });
 
   ipcMain.handle(
@@ -189,9 +306,17 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
       const currentPath = request.currentPath?.trim();
       const defaultDirectory =
         request.defaultDirectory?.trim() ||
-        settingsService.get().lastDownloadDirectory ||
-        settingsService.get().defaultDownloadLocation ||
+        downloadDirectory(settingsService.get()) ||
         app.getPath('downloads');
+      if (request.directoryOnly) {
+        const result = await dialog.showOpenDialog({
+          defaultPath: currentPath ? dirname(currentPath) : defaultDirectory,
+          properties: ['openDirectory', 'createDirectory']
+        });
+        const directory = result.filePaths[0];
+        if (result.canceled || !directory) return ok(null);
+        return ok({ directory, filePath: createUniquePath(directory, request.title, extension) });
+      }
       const defaultPath = currentPath
         ? createUniquePath(parse(currentPath).dir, parse(currentPath).name, extension)
         : createUniquePath(defaultDirectory, request.title || 'video', extension);
@@ -286,14 +411,35 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
 
   ipcMain.handle(IPC_CHANNELS.download.cancel, () => downloadService.cancel());
 
+  ipcMain.handle(IPC_CHANNELS.logs.latest, async () =>
+    ok(await latestMediaLog(logsDirectory, queueService.getSnapshot().items, historyService.get()))
+  );
+
   ipcMain.handle(IPC_CHANNELS.logs.read, (_event, request: DownloadLogReadRequest) =>
-    readDownloadLogTail(join(app.getPath('userData'), 'logs'), request)
+    readDownloadLogTail(logsDirectory, request)
+  );
+
+  ipcMain.handle(IPC_CHANNELS.logs.copyAll, (_event, request: DownloadLogRequest) =>
+    copyDownloadLog(logsDirectory, request, (text) => clipboard.writeText(text))
   );
 
   ipcMain.handle(IPC_CHANNELS.queue.get, () => ok(queueService.getSnapshot()));
 
-  ipcMain.handle(IPC_CHANNELS.queue.add, (_event, request: QueueAddRequest) =>
-    queueService.add(request)
+  ipcMain.handle(IPC_CHANNELS.queue.add, async (_event, request: QueueAddRequest) => {
+    if (
+      enablePreferences &&
+      !(await allowQueueItem(preferences(), queueService.getSnapshot().items, request.metadata))
+    )
+      return fail('CANCELLED', 'Duplicate queue item skipped.');
+    return queueService.add(request);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.queue.addPlaylist, (_event, request: QueueAddPlaylistRequest) =>
+    queueService.addPlaylist(
+      enablePreferences && preferences().duplicateQueueItems !== 'ask'
+        ? { ...request, includeDuplicates: preferences().duplicateQueueItems === 'allow' }
+        : request
+    )
   );
 
   ipcMain.handle(IPC_CHANNELS.queue.start, (event) => queueService.start(event.sender));
@@ -302,9 +448,13 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
 
   ipcMain.handle(IPC_CHANNELS.queue.resume, (event) => queueService.resume(event.sender));
 
-  ipcMain.handle(IPC_CHANNELS.queue.cancelActive, () => queueService.cancelActive());
+  ipcMain.handle(IPC_CHANNELS.queue.cancelActive, (_event, expectedIds?: string[]) =>
+    queueService.cancelActive(expectedIds)
+  );
 
-  ipcMain.handle(IPC_CHANNELS.queue.skipActive, () => queueService.skipActive());
+  ipcMain.handle(IPC_CHANNELS.queue.skipActive, (_event, itemId?: string) =>
+    queueService.skipActive(itemId)
+  );
 
   ipcMain.handle(IPC_CHANNELS.queue.remove, (_event, request: QueueItemRequest) =>
     queueService.remove(request.itemId)
@@ -367,7 +517,7 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
       historyService.updateExportSettings(request.entryId, request.exportSettings)
   );
 
-  ipcMain.handle(IPC_CHANNELS.history.requeue, (_event, request: HistoryItemRequest) => {
+  ipcMain.handle(IPC_CHANNELS.history.requeue, async (_event, request: HistoryItemRequest) => {
     const entry = historyService.find(request.entryId);
     if (!entry) {
       return fail('NOT_FOUND', 'History entry not found.');
@@ -377,6 +527,11 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
       return fail('VALIDATION_ERROR', 'Failed fetch entries cannot be queued.');
     }
 
+    if (
+      enablePreferences &&
+      !(await allowQueueItem(preferences(), queueService.getSnapshot().items, entry.metadata))
+    )
+      return fail('CANCELLED', 'Duplicate queue item skipped.');
     return queueService.addFromHistory(entry);
   });
 
@@ -415,6 +570,19 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
   ipcMain.handle(IPC_CHANNELS.updates.getState, () => ok(updateService.getState()));
 
   ipcMain.handle(IPC_CHANNELS.updates.checkNow, () => updateService.checkNow());
+  ipcMain.handle(IPC_CHANNELS.updates.checkEngine, async (_event, action: EngineUpdateAction) => {
+    if (!engine) return fail('UPDATE_UNAVAILABLE', 'Downloader updates unavailable.');
+    const settings = preferences();
+    if (action === 'automatic' && !settings.automaticUpdates)
+      return fail('CANCELLED', 'Automatic checks are disabled.');
+    const install =
+      action === 'install' || (action === 'automatic' && settings.autoUpdateEngine === true);
+    const [state, components] = await Promise.all([
+      engine.check(install),
+      action === 'install' ? undefined : checkBundledComponents()
+    ]);
+    return ok({ ...state, components });
+  });
 
   ipcMain.handle(IPC_CHANNELS.updates.download, () => updateService.download());
 
@@ -498,5 +666,5 @@ export function registerIpcHandlers({ fitWindowToMinimumHeight = false } = {}): 
     return ok(null);
   });
 
-  return { settingsService, updateService };
+  return { settingsService, updateService, desktop, engine };
 }
