@@ -1,6 +1,8 @@
+import { formatTimecode } from '../../shared/trim';
 import type { DownloadProgress } from '../../shared/types';
 
 const DOWNLOAD_PROGRESS_PREFIX = 'cosmo-download|';
+const FORMATS_PREFIX = 'cosmo-formats|';
 
 export function parseProgressNumber(value: string): number | undefined {
   const parsed = Number(value.replace('%', '').trim());
@@ -22,7 +24,12 @@ function parseText(value: string): string | undefined {
   return trimmed && trimmed !== 'NA' && trimmed !== 'None' ? trimmed : undefined;
 }
 
-export function parseYtdlpProgressLine(line: string): Partial<DownloadProgress> | null {
+type YtdlpReading = Pick<DownloadProgress, 'speed' | 'eta' | 'downloadedBytes' | 'totalBytes'> & {
+  percentage: number;
+  formatId?: string;
+};
+
+export function parseYtdlpProgressLine(line: string): YtdlpReading | null {
   const trimmed = line.trim();
   const payload = trimmed.startsWith(DOWNLOAD_PROGRESS_PREFIX)
     ? trimmed.slice(DOWNLOAD_PROGRESS_PREFIX.length)
@@ -33,18 +40,85 @@ export function parseYtdlpProgressLine(line: string): Partial<DownloadProgress> 
     return null;
   }
 
-  const [percent = '', speed = '', eta = '', downloaded = '', total = ''] = parts;
+  const [percent = '', speed = '', eta = '', downloaded = '', total = '', formatId] = parts;
   const percentage = parseProgressNumber(percent);
   if (percentage == null) {
     return null;
   }
 
   return {
+    formatId,
     percentage,
     speed: parseText(speed),
     eta: parseText(eta),
     downloadedBytes: parseBytes(downloaded),
     totalBytes: parseBytes(total)
+  };
+}
+
+type Stream = {
+  id: string;
+  size?: number;
+  percentage: number;
+  downloaded?: number;
+};
+
+function selectedStreams(json: string): Stream[] {
+  try {
+    const formats: unknown = JSON.parse(json);
+    if (!Array.isArray(formats) || formats.length < 2) return [];
+    const streams: Stream[] = [];
+    for (const format of formats) {
+      if (typeof format?.format_id !== 'string') return [];
+      const size = format.filesize ?? format.filesize_approx;
+      streams.push({
+        id: format.format_id,
+        size: Number.isFinite(size) && size > 0 ? size : undefined,
+        percentage: 0
+      });
+    }
+    return streams;
+  } catch {
+    // Missing format metadata should never prevent a download.
+    return [];
+  }
+}
+
+// yt-dlp reports each selected stream from 0 to 100 independently. Keep the
+// weights fixed for this job even when fragment size estimates change.
+export function createYtdlpProgressParser(): (line: string) => Partial<DownloadProgress> | null {
+  let streams: Stream[] = [];
+  let totalSize: number | undefined;
+  const single: Stream = { id: '', percentage: 0 };
+  return (line) => {
+    if (line.startsWith(FORMATS_PREFIX)) {
+      streams = selectedStreams(line.slice(FORMATS_PREFIX.length));
+      totalSize = streams.every((s) => s.size)
+        ? streams.reduce((sum, s) => sum + (s.size ?? 0), 0)
+        : undefined;
+      return null;
+    }
+    const reading = parseYtdlpProgressLine(line);
+    if (!reading) return null;
+    const { formatId, ...progress } = reading;
+    const stream = streams.find((s) => s.id === formatId) ?? single;
+    stream.percentage = Math.max(stream.percentage, progress.percentage);
+    if (progress.downloadedBytes != null) {
+      stream.downloaded = Math.max(stream.downloaded ?? 0, progress.downloadedBytes);
+    }
+    if (stream === single) {
+      return { ...progress, percentage: stream.percentage, downloadedBytes: stream.downloaded };
+    }
+    const weighted = streams.reduce(
+      (sum, s) => sum + s.percentage * (totalSize ? (s.size ?? 0) : 1),
+      0
+    );
+    return {
+      ...progress,
+      percentage: weighted / (totalSize ?? streams.length),
+      totalBytes: totalSize,
+      downloadedBytes: streams.reduce((sum, s) => sum + (s.downloaded ?? 0), 0)
+    };
   };
 }
 
@@ -58,38 +132,27 @@ export function parseFfmpegProgressChunk(
   chunk: string,
   durationSeconds?: number
 ): FfmpegProgressParseResult {
-  const combined = `${buffer}${chunk}`;
-  const lines = combined.split(/\r?\n/);
-  const nextBuffer = lines.pop() ?? '';
-  let outputMs: number | undefined;
-  let progress: Partial<DownloadProgress> | undefined;
-  const totalMs = durationSeconds && durationSeconds > 0 ? durationSeconds * 1000 : undefined;
+  // An FFmpeg progress record can arrive in several stdout chunks. Keep the
+  // media time and the encoding speed together to estimate the remaining time.
+  const records = (buffer + chunk).split(/^progress=(?:continue|end)\r?\n/m);
+  const nextBuffer = records.pop() ?? '';
+  const last = records.at(-1);
+  if (!last) return { buffer: nextBuffer };
 
-  for (const line of lines) {
-    const [key, value] = line.split('=');
-    if (key === 'out_time_ms') {
-      const parsed = Number(value) / 1000;
-      outputMs = Number.isFinite(parsed) ? parsed : outputMs;
-      progress = {
-        percentage:
-          totalMs && outputMs != null
-            ? Math.max(0, Math.min(100, (outputMs / totalMs) * 100))
-            : undefined
-      };
-    }
-
-    if (key === 'progress') {
-      progress = {
-        percentage:
-          totalMs && outputMs != null
-            ? Math.max(0, Math.min(100, (outputMs / totalMs) * 100))
-            : undefined
-      };
-    }
+  const time = Number(/^out_time_ms=(\d+)$/m.exec(last)?.[1]) / 1_000_000;
+  const speed = Number(/^speed=\s*([\d.]+)x\s*$/m.exec(last)?.[1]);
+  if (!Number.isFinite(time) || !durationSeconds || durationSeconds <= 0) {
+    return { buffer: nextBuffer, progress: { percentage: undefined } };
   }
-
-  return { buffer: nextBuffer, progress };
+  const seconds = Math.ceil(Math.max(0, durationSeconds - time) / speed);
+  return {
+    buffer: nextBuffer,
+    progress: {
+      percentage: Math.min(100, (time / durationSeconds) * 100),
+      eta: Number.isFinite(seconds) ? formatTimecode(seconds) : undefined
+    }
+  };
 }
 
-export const YTDLP_PROGRESS_TEMPLATE =
-  'download:cosmo-download|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s';
+export const YTDLP_FORMATS_TEMPLATE = `before_dl:${FORMATS_PREFIX}%(requested_formats.:.{format_id,filesize,filesize_approx})j`;
+export const YTDLP_PROGRESS_TEMPLATE = `download:${DOWNLOAD_PROGRESS_PREFIX}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(info.format_id)s`;

@@ -41,8 +41,9 @@ import {
   type MediaProbeResult
 } from './mediaProbe';
 import {
+  createYtdlpProgressParser,
   parseFfmpegProgressChunk,
-  parseYtdlpProgressLine,
+  YTDLP_FORMATS_TEMPLATE,
   YTDLP_PROGRESS_TEMPLATE
 } from './progressParser';
 import { killProcessTree, spawnProcess } from '../utils/process';
@@ -361,6 +362,10 @@ export function buildYtDlpArgs({
     '--js-runtimes',
     getYtDlpJsRuntimeArg(denoPath),
     '--no-playlist',
+    '--print',
+    YTDLP_FORMATS_TEMPLATE,
+    '--no-simulate',
+    '--no-quiet',
     '--newline',
     '--progress',
     '--progress-template',
@@ -670,15 +675,14 @@ export class DownloadService {
       });
       job.children.add(child);
       const stderrLines: string[] = [];
-      let stdoutBuffer = '';
-
-      const handleChunk = (chunk: string): void => {
-        stdoutBuffer += chunk;
-        const lines = stdoutBuffer.split(/\r?\n/);
-        stdoutBuffer = lines.pop() ?? '';
+      const parseProgress = createYtdlpProgressParser();
+      const buffers = { stdout: '', stderr: '' };
+      const handleChunk = (channel: keyof typeof buffers, chunk: string): void => {
+        const lines = (buffers[channel] + chunk).split(/\r?\n/);
+        buffers[channel] = lines.pop() ?? '';
 
         for (const line of lines) {
-          const parsed = parseYtdlpProgressLine(line);
+          const parsed = parseProgress(line);
           if (parsed) {
             this.emitProgress({
               stage: 'downloading',
@@ -693,12 +697,12 @@ export class DownloadService {
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
         job.appendLog?.(chunk);
-        handleChunk(chunk);
+        handleChunk('stdout', chunk);
       });
       child.stderr.on('data', (chunk: string) => {
         job.appendLog?.(chunk);
         stderrLines.push(chunk);
-        handleChunk(chunk);
+        handleChunk('stderr', chunk);
       });
       child.on('error', (error) => {
         job.children.delete(child);
