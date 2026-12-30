@@ -27,6 +27,7 @@ function parseText(value: string): string | undefined {
 type YtdlpReading = Pick<DownloadProgress, 'speed' | 'eta' | 'downloadedBytes' | 'totalBytes'> & {
   percentage: number;
   formatId?: string;
+  speedBytesPerSecond?: number;
 };
 
 export function parseYtdlpProgressLine(line: string): YtdlpReading | null {
@@ -40,7 +41,15 @@ export function parseYtdlpProgressLine(line: string): YtdlpReading | null {
     return null;
   }
 
-  const [percent = '', speed = '', eta = '', downloaded = '', total = '', formatId] = parts;
+  const [
+    percent = '',
+    speed = '',
+    eta = '',
+    downloaded = '',
+    total = '',
+    formatId,
+    bytesPerSecond = ''
+  ] = parts;
   const percentage = parseProgressNumber(percent);
   if (percentage == null) {
     return null;
@@ -48,6 +57,7 @@ export function parseYtdlpProgressLine(line: string): YtdlpReading | null {
 
   return {
     formatId,
+    speedBytesPerSecond: parseBytes(bytesPerSecond),
     percentage,
     speed: parseText(speed),
     eta: parseText(eta),
@@ -100,7 +110,7 @@ export function createYtdlpProgressParser(): (line: string) => Partial<DownloadP
     }
     const reading = parseYtdlpProgressLine(line);
     if (!reading) return null;
-    const { formatId, ...progress } = reading;
+    const { formatId, speedBytesPerSecond, ...progress } = reading;
     const stream = streams.find((s) => s.id === formatId) ?? single;
     stream.percentage = Math.max(stream.percentage, progress.percentage);
     if (progress.downloadedBytes != null) {
@@ -113,9 +123,22 @@ export function createYtdlpProgressParser(): (line: string) => Partial<DownloadP
       (sum, s) => sum + s.percentage * (totalSize ? (s.size ?? 0) : 1),
       0
     );
+    const percentage = weighted / (totalSize ?? streams.length);
+    // A per-stream "00:00" does not mean the job is done. Use the remaining
+    // share of all streams, or withhold ETA when sizes/rate are unknown.
+    const seconds =
+      totalSize && speedBytesPerSecond && speedBytesPerSecond > 0
+        ? Math.ceil(((100 - percentage) * totalSize) / (100 * speedBytesPerSecond))
+        : undefined;
     return {
       ...progress,
-      percentage: weighted / (totalSize ?? streams.length),
+      percentage,
+      eta:
+        percentage >= 100
+          ? '00:00'
+          : seconds && Number.isFinite(seconds)
+            ? formatTimecode(seconds)
+            : undefined,
       totalBytes: totalSize,
       downloadedBytes: streams.reduce((sum, s) => sum + (s.downloaded ?? 0), 0)
     };
@@ -155,4 +178,4 @@ export function parseFfmpegProgressChunk(
 }
 
 export const YTDLP_FORMATS_TEMPLATE = `before_dl:${FORMATS_PREFIX}%(requested_formats.:.{format_id,filesize,filesize_approx})j`;
-export const YTDLP_PROGRESS_TEMPLATE = `download:${DOWNLOAD_PROGRESS_PREFIX}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(info.format_id)s`;
+export const YTDLP_PROGRESS_TEMPLATE = `download:${DOWNLOAD_PROGRESS_PREFIX}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(info.format_id)s|%(progress.speed)s`;

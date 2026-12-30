@@ -82,11 +82,12 @@ export function captureProcess(
   }
 ): Promise<SpawnCaptureResult> {
   return new Promise((resolve, reject) => {
+    options?.signal?.throwIfAborted();
     const child = spawn(command, args, {
       cwd: options?.cwd,
       env: { ...process.env, ...options?.env },
       windowsHide: true,
-      signal: options?.signal
+      detached: process.platform !== 'win32'
     });
     let stdout = '';
     let stderr = '';
@@ -101,8 +102,15 @@ export function captureProcess(
       stderr += chunk;
       options?.onStderr?.(chunk);
     });
+    const abort = (): void => killProcessTree(child);
+    options?.signal?.addEventListener('abort', abort, { once: true });
     child.on('error', reject);
     child.on('close', (exitCode) => {
+      options?.signal?.removeEventListener('abort', abort);
+      if (options?.signal?.aborted) {
+        reject(options.signal.reason);
+        return;
+      }
       resolve({ stdout, stderr, exitCode });
     });
   });

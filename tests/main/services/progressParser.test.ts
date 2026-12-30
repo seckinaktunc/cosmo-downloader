@@ -93,6 +93,20 @@ describe('progress parser', () => {
     }
   });
 
+  it('uses all remaining bytes at stream handoff rather than the finished stream ETA', () => {
+    const parse = createYtdlpProgressParser();
+    parse('cosmo-formats|[{"format_id":"v","filesize":300},{"format_id":"a","filesize":100}]');
+    expect(parse('cosmo-download|100%|20B/s|00:00|300|300|v|20')).toMatchObject({
+      percentage: 75,
+      eta: '0:05'
+    });
+    expect(parse('cosmo-download|100%|NA|00:00|300|300|v|NA')?.eta).toBeUndefined();
+    expect(parse('cosmo-download|20%|10B/s|00:00|20|100|a|10')?.eta).toBe('0:08');
+    expect(parse('cosmo-download|100%|NA|00:00|100|100|a|NA')?.eta).toBe('00:00');
+    parse('cosmo-formats|[{"format_id":"v"},{"format_id":"a"}]');
+    expect(parse('cosmo-download|100%|20B/s|00:00|300|300|v|20')?.eta).toBeUndefined();
+  });
+
   it('clamps parsed percentages', () => {
     expect(parseProgressNumber('140%')).toBe(100);
     expect(parseProgressNumber('-1%')).toBe(0);

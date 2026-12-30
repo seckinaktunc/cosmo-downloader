@@ -1,5 +1,5 @@
 import { app } from 'electron';
-import { chmodSync, existsSync } from 'fs';
+import { accessSync, constants, existsSync } from 'fs';
 import { join } from 'path';
 
 export type BinaryPaths = {
@@ -10,8 +10,10 @@ export type BinaryPaths = {
 };
 
 export class BinaryMissingError extends Error {
-  constructor(binaryName: string, expectedPath: string) {
-    super(`${binaryName} was not found at ${expectedPath}. Run npm run download:binaries.`);
+  constructor(binaryName: string, expectedPath: string, reason = 'was not found') {
+    super(
+      `${binaryName} ${reason} at ${expectedPath}. ${app.isPackaged ? 'Reinstall the application.' : 'Run npm run download:binaries.'}`
+    );
     this.name = 'BinaryMissingError';
   }
 }
@@ -32,12 +34,6 @@ function executableName(baseName: string): string {
   return process.platform === 'win32' ? `${baseName}.exe` : baseName;
 }
 
-function ensureExecutable(filePath: string): void {
-  if (process.platform !== 'win32' && existsSync(filePath)) {
-    chmodSync(filePath, 0o755);
-  }
-}
-
 export class BinaryService {
   private resolveEngine?: () => string | undefined;
 
@@ -56,12 +52,9 @@ export class BinaryService {
     this.assertBinary('yt-dlp', ytdlp);
     this.assertBinary('deno', deno);
     this.assertBinary('ffmpeg', ffmpeg);
-    if (!updatedEngine) ensureExecutable(ytdlp);
-    ensureExecutable(deno);
-    ensureExecutable(ffmpeg);
 
     if (existsSync(ffprobe)) {
-      ensureExecutable(ffprobe);
+      this.assertBinary('ffprobe', ffprobe);
       return { ytdlp, deno, ffmpeg, ffprobe };
     }
 
@@ -69,8 +62,13 @@ export class BinaryService {
   }
 
   private assertBinary(name: string, filePath: string): void {
-    if (!existsSync(filePath)) {
-      throw new BinaryMissingError(name, filePath);
+    // Modes are set when packaging or installing an engine update. AppImages
+    // and shared installations may be executable but read-only to this user.
+    try {
+      accessSync(filePath, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+    } catch (error) {
+      const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+      throw new BinaryMissingError(name, filePath, missing ? undefined : 'is not executable');
     }
   }
 }

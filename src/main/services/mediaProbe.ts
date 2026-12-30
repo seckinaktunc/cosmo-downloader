@@ -14,6 +14,7 @@ export type MediaProbeStream = {
 
 export type MediaProbeResult = {
   streams: MediaProbeStream[];
+  format?: { format_name?: string; tags?: { major_brand?: string } };
 };
 
 export type CodecVerificationResult = { ok: true } | { ok: false; reason: string };
@@ -23,16 +24,12 @@ function normalizeCodecText(value?: string): string {
 }
 
 function streamCodecText(stream: MediaProbeStream): string {
-  return [stream.codec_name, stream.codec_tag_string, stream.codec_long_name, stream.profile]
+  // Both MP3 and AAC may carry the mp4a tag. Trust the decoder's name first.
+  if (stream.codec_name) return normalizeCodecText(stream.codec_name);
+  return [stream.codec_tag_string, stream.codec_long_name, stream.profile]
     .map(normalizeCodecText)
     .filter(Boolean)
     .join(' ');
-}
-
-export function hasExplicitCodecSelection(settings: ExportSettings): boolean {
-  const needsVideoVerification =
-    !isAudioOnlyFormat(settings.outputFormat) && settings.videoCodec !== 'auto';
-  return needsVideoVerification || settings.audioCodec !== 'auto';
 }
 
 export function videoCodecMatches(stream: MediaProbeStream, requested: VideoCodec): boolean {
@@ -128,21 +125,35 @@ function parseProbeOutput(stdout: string): MediaProbeResult {
     throw new Error('ffprobe returned an unexpected response.');
   }
 
-  return { streams: (parsed as { streams: MediaProbeStream[] }).streams };
+  const { streams, format } = parsed as MediaProbeResult;
+  return {
+    // Embedded album art cannot satisfy a video request.
+    streams: streams.filter(
+      (stream: MediaProbeStream & { disposition?: { attached_pic?: number } }) =>
+        !stream.disposition?.attached_pic
+    ),
+    format
+  };
 }
 
 export async function probeMediaFile(
   ffprobePath: string,
-  filePath: string
+  filePath: string,
+  signal?: AbortSignal
 ): Promise<MediaProbeResult> {
-  const result = await captureProcess(ffprobePath, [
-    '-v',
-    'error',
-    '-print_format',
-    'json',
-    '-show_streams',
-    filePath
-  ]);
+  const result = await captureProcess(
+    ffprobePath,
+    [
+      '-v',
+      'error',
+      '-print_format',
+      'json',
+      '-show_entries',
+      'stream=codec_type,codec_name,codec_tag_string,codec_long_name,profile:stream_disposition=attached_pic:format=format_name:format_tags=major_brand',
+      filePath
+    ],
+    { signal }
+  );
 
   if (result.exitCode !== 0) {
     throw new Error(result.stderr.trim() || `ffprobe exited with code ${result.exitCode}.`);

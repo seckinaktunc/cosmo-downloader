@@ -1,54 +1,59 @@
 import { app, Notification, WebContents, webContents as allWebContents, shell } from 'electron';
 import { ChildProcessWithoutNullStreams } from 'child_process';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'fs';
-import { dirname, extname, join, parse } from 'path';
+import { existsSync, mkdirSync } from 'fs';
+import { dirname, join, parse } from 'path';
 import { randomUUID } from 'crypto';
 import { stripVTControlCharacters } from 'util';
 import { IPC_CHANNELS } from '../../shared/ipc';
 import type {
   AppSettings,
-  AudioCodec,
   DownloadProgress,
   DownloadStartRequest,
-  IpcResult,
-  OutputFormat,
-  VideoCodec
+  IpcResult
 } from '../../shared/types';
 import { downloadDirectory, formatFileName } from '../../shared/fileNaming';
 import { isAudioOnlyFormat } from '../../shared/formatOptions';
-import { selectVideoStreams } from '../../shared/sourceFormats';
-import { formatTimecode, isTrimActive, normalizeTrimRange } from '../../shared/trim';
+import {
+  buildFfmpegTranscodeArgs,
+  buildYtDlpArgs,
+  getTrimDurationSeconds,
+  getFfmpegTrimRange,
+  hasRequestedTrimWithoutDuration
+} from './downloadArguments';
 import type { NormalizedTrimRange } from '../../shared/trim';
 import { APP_ICON } from '../appIdentity';
 import { BinaryMissingError, BinaryService, type BinaryPaths } from './binaryService';
 import { fetchThumbnailImage } from './thumbnailService';
-import { createDownloadPlan } from './formatPlanner';
+import {
+  createDownloadPlan,
+  assertRequiredStreams,
+  planProcessing,
+  matchesContainer,
+  type ProcessingPlan
+} from './formatPlanner';
+import {
+  createStagingDirectory,
+  finalizedSource,
+  OUTPUT_PREFIX,
+  publishOutput,
+  removeStagingDirectory
+} from './downloadFiles';
 import { createUniquePath, sanitizeFilename } from './filename';
 import { compactDownloadLogFile } from './logCompactionService';
 import { createLogWriter } from './logWriter';
-import {
-  assertSelectedCodecs,
-  hasExplicitCodecSelection,
-  probeMediaFile,
-  verifySelectedCodecs,
-  type MediaProbeResult
-} from './mediaProbe';
-import {
-  createYtdlpProgressParser,
-  parseFfmpegProgressChunk,
-  YTDLP_FORMATS_TEMPLATE,
-  YTDLP_PROGRESS_TEMPLATE
-} from './progressParser';
+import { redactLog } from './diagnostics';
+import { assertSelectedCodecs, probeMediaFile } from './mediaProbe';
+import { createYtdlpProgressParser, parseFfmpegProgressChunk } from './progressParser';
 import { killProcessTree, spawnProcess } from '../utils/process';
 
 type ActiveJob = {
   tempDir: string;
-  logPath: string;
   children: Set<ChildProcessWithoutNullStreams>;
+  controller: AbortController;
+  done: Promise<void>;
   cancelled: boolean;
   processingPercentage?: number;
-  decorateProgress?: (progress: DownloadProgress) => DownloadProgress;
-  onProgress?: (progress: DownloadProgress) => void;
+  emit: (progress: DownloadProgress) => void;
   appendLog?: (chunk: string) => void;
 };
 
@@ -61,16 +66,8 @@ type DownloadStartOptions = {
 
 type FfmpegProcessingOptions = {
   trimRange: NormalizedTrimRange | null;
-  transcode: boolean;
+  processing: ProcessingPlan;
 };
-
-function getAudioEncoder(codec: AudioCodec, outputFormat: OutputFormat): string {
-  if (outputFormat === 'wav') return 'pcm_s16le';
-  if (codec === 'mp3' || outputFormat === 'mp3') return 'libmp3lame';
-  if (codec === 'opus') return 'libopus';
-  if (codec === 'vorbis') return 'libvorbis';
-  return 'aac';
-}
 
 type Encoding = AppSettings['gpuVideoEncoding'];
 
@@ -89,74 +86,8 @@ async function selectEncoding(encoding: Encoding): Promise<Encoding> {
   return 'cpu';
 }
 
-function getVideoEncoder(
-  codec: VideoCodec,
-  outputFormat: OutputFormat,
-  encoding: Encoding
-): string {
-  if (outputFormat === 'webm' && codec !== 'av1') codec = 'vp9';
-  if (codec === 'prores') return 'prores_ks';
-  const prefix = codec === 'h265' ? 'hevc' : codec === 'auto' ? 'h264' : codec;
-  if (encoding === 'qsv' || encoding === 'vaapi') return `${prefix}_${encoding}`;
-  if (codec !== 'vp9') {
-    if (encoding === 'nvenc' || encoding === 'amf') return `${prefix}_${encoding}`;
-    if (encoding === 'videotoolbox' && codec !== 'av1') return `${prefix}_videotoolbox`;
-  }
-  if (codec === 'av1') return 'libaom-av1';
-  if (codec === 'vp9') return 'libvpx-vp9';
-  if (codec === 'h265') return 'libx265';
-  return 'libx264';
-}
-
-function appendVideoEncoderOptions(args: string[], encoder: string): void {
-  if (encoder === 'libx264' || encoder === 'libx265') {
-    args.push('-preset', 'veryfast');
-  }
-
-  if (encoder === 'libvpx-vp9') {
-    args.push('-deadline', 'good', '-cpu-used', '4');
-  }
-
-  if (encoder === 'libaom-av1') {
-    args.push('-cpu-used', '6');
-  }
-}
-
-function findDownloadedFile(directory: string): string {
-  const files = readdirSync(directory)
-    .map((name) => join(directory, name))
-    .filter((filePath) => {
-      if (!existsSync(filePath) || filePath.endsWith('.part')) {
-        return false;
-      }
-
-      return statSync(filePath).isFile();
-    })
-    .sort((a, b) => statSync(b).size - statSync(a).size);
-
-  if (files.length === 0) {
-    throw new Error('yt-dlp finished without producing an output file.');
-  }
-
-  return files[0];
-}
-
-function removeTempDir(tempDir: string): void {
-  if (existsSync(tempDir)) {
-    rmSync(tempDir, { recursive: true, force: true });
-  }
-}
-
-function ensureDirectory(directory: string): void {
-  mkdirSync(directory, { recursive: true });
-}
-
 function executableName(baseName: string): string {
   return process.platform === 'win32' ? `${baseName}.exe` : baseName;
-}
-
-function getYtDlpJsRuntimeArg(denoPath: string): string {
-  return `deno:${denoPath}`;
 }
 
 function requireFfprobePath(binaries: BinaryPaths): string {
@@ -168,56 +99,6 @@ function requireFfprobePath(binaries: BinaryPaths): string {
     'ffprobe',
     join(dirname(binaries.ffmpeg), executableName('ffprobe'))
   );
-}
-
-export function getFfmpegTrimRange(request: DownloadStartRequest): NormalizedTrimRange | null {
-  if (!isTrimActive(request.exportSettings, request.metadata.duration)) {
-    return null;
-  }
-
-  return normalizeTrimRange(
-    request.exportSettings.trimStartSeconds,
-    request.exportSettings.trimEndSeconds,
-    request.metadata.duration ?? 0
-  );
-}
-
-function hasRequestedTrimWithoutDuration(request: DownloadStartRequest): boolean {
-  return (
-    (request.metadata.duration == null || request.metadata.duration <= 0) &&
-    (request.exportSettings.trimStartSeconds > 0 || request.exportSettings.trimEndSeconds != null)
-  );
-}
-
-function getTrimDurationSeconds(trimRange: NormalizedTrimRange | null): number | undefined {
-  if (!trimRange) {
-    return undefined;
-  }
-
-  return Math.max(0, trimRange.endSeconds - trimRange.startSeconds);
-}
-
-function appendFfmpegInputArgs(
-  args: string[],
-  request: DownloadStartRequest,
-  inputPath: string,
-  trimRange: NormalizedTrimRange | null,
-  useHardwareAcceleration: boolean
-): void {
-  if (useHardwareAcceleration && request.settings.hardwareAcceleration) {
-    args.push('-hwaccel', 'auto');
-  }
-
-  if (trimRange) {
-    args.push('-ss', formatTimecode(trimRange.startSeconds));
-  }
-
-  args.push('-i', inputPath);
-
-  const trimDuration = getTrimDurationSeconds(trimRange);
-  if (trimDuration != null) {
-    args.push('-t', formatTimecode(trimDuration));
-  }
 }
 
 export function createFinalDestinationPath(
@@ -235,101 +116,6 @@ export function createFinalDestinationPath(
   return createUniquePath(targetDirectory, safeFilename, extension);
 }
 
-export function shouldTranscodeAfterSourceProbe(
-  planNeedsFfmpegTranscode: boolean,
-  request: DownloadStartRequest,
-  probe: MediaProbeResult
-): boolean {
-  if (planNeedsFfmpegTranscode) {
-    return true;
-  }
-
-  if (!hasExplicitCodecSelection(request.exportSettings)) {
-    return false;
-  }
-
-  return !verifySelectedCodecs(request.exportSettings, probe).ok;
-}
-
-export function buildFfmpegTranscodeArgs(
-  request: DownloadStartRequest,
-  inputPath: string,
-  outputPath: string,
-  trimRange: NormalizedTrimRange | null = null,
-  encoding: Encoding = request.settings.gpuVideoEncoding
-): string[] {
-  const args = ['-hide_banner', '-y'];
-  const audioOnly = isAudioOnlyFormat(request.exportSettings.outputFormat);
-  const videoEncoder = getVideoEncoder(
-    request.exportSettings.videoCodec,
-    request.exportSettings.outputFormat,
-    encoding
-  );
-  const vaapi = !audioOnly && videoEncoder.endsWith('_vaapi');
-  if (vaapi) args.push('-vaapi_device', '/dev/dri/renderD128');
-  appendFfmpegInputArgs(args, request, inputPath, trimRange, !vaapi && encoding !== 'cpu');
-
-  if (audioOnly) {
-    args.push(
-      '-vn',
-      '-c:a',
-      getAudioEncoder(request.exportSettings.audioCodec, request.exportSettings.outputFormat)
-    );
-  } else {
-    args.push('-map', '0:v:0?', '-map', '0:a:0?');
-    if (vaapi) args.push('-vf', 'format=nv12,hwupload');
-    args.push('-c:v', videoEncoder);
-    appendVideoEncoderOptions(args, videoEncoder);
-    if (request.exportSettings.videoBitrate !== 'auto') {
-      args.push('-b:v', `${request.exportSettings.videoBitrate}M`);
-    }
-    args.push(
-      '-c:a',
-      getAudioEncoder(request.exportSettings.audioCodec, request.exportSettings.outputFormat)
-    );
-  }
-
-  if (request.exportSettings.audioBitrate !== 'auto') {
-    args.push('-b:a', `${request.exportSettings.audioBitrate}k`);
-  }
-
-  if (
-    request.exportSettings.frameRate !== 'auto' &&
-    !isAudioOnlyFormat(request.exportSettings.outputFormat) &&
-    selectVideoStreams(request.metadata, request.exportSettings).rateMode === 'convert'
-  ) {
-    args.push('-r', String(request.exportSettings.frameRate));
-  }
-
-  args.push('-progress', 'pipe:1', '-nostats', outputPath);
-  return args;
-}
-
-export function buildFfmpegStreamCopyTrimArgs(
-  request: DownloadStartRequest,
-  inputPath: string,
-  outputPath: string,
-  trimRange: NormalizedTrimRange
-): string[] {
-  const args = ['-hide_banner', '-y'];
-  appendFfmpegInputArgs(args, request, inputPath, trimRange, false);
-  args.push(
-    '-map',
-    '0:v:0?',
-    '-map',
-    '0:a:0?',
-    '-c',
-    'copy',
-    '-avoid_negative_ts',
-    'make_zero',
-    '-progress',
-    'pipe:1',
-    '-nostats',
-    outputPath
-  );
-  return args;
-}
-
 export function getYtDlpErrorMessage(stderr: string, exitCode: number | null): string {
   const output = stripVTControlCharacters(stderr).trim();
   // The full stderr is already in the log. Keep player warnings and traces out of the failure summary.
@@ -337,85 +123,12 @@ export function getYtDlpErrorMessage(stderr: string, exitCode: number | null): s
   return error || output || `yt-dlp exited with code ${exitCode}.`;
 }
 
-export function buildYtDlpArgs({
-  tempDir,
-  ffmpegDirectory,
-  denoPath,
-  request,
-  plan
-}: {
-  tempDir: string;
-  ffmpegDirectory: string;
-  denoPath: string;
-  request: DownloadStartRequest;
-  plan: ReturnType<typeof createDownloadPlan>;
-}): string[] {
-  const args = [
-    '--ignore-config',
-    '--no-js-runtimes',
-    '--js-runtimes',
-    getYtDlpJsRuntimeArg(denoPath),
-    '--no-playlist',
-    '--print',
-    YTDLP_FORMATS_TEMPLATE,
-    '--no-simulate',
-    '--no-quiet',
-    '--newline',
-    '--progress',
-    '--progress-template',
-    YTDLP_PROGRESS_TEMPLATE,
-    '--ffmpeg-location',
-    ffmpegDirectory,
-    '-f',
-    plan.formatSelector,
-    '-o',
-    join(tempDir, 'source.%(ext)s')
-  ];
-
-  if (plan.ytdlpMergeFormat != null) {
-    args.push('--merge-output-format', plan.ytdlpMergeFormat);
-  } else if (!isAudioOnlyFormat(request.exportSettings.outputFormat)) {
-    args.push('--merge-output-format', 'mkv');
-  }
-
-  if (request.settings.cookiesBrowser !== 'none') {
-    args.push('--cookies-from-browser', request.settings.cookiesBrowser);
-  }
-
-  const { speedLimitMbps, retryFailedDownloads } = request.settings;
-  if (speedLimitMbps && Number.isFinite(speedLimitMbps) && speedLimitMbps > 0) {
-    args.push('--limit-rate', String(Math.round(speedLimitMbps * 1_000_000)));
-  }
-  if (retryFailedDownloads != null) {
-    // Let yt-dlp resume partial transfers and distinguish transient failures from permanent ones.
-    const retries = String(retryFailedDownloads);
-    args.push(
-      '--retries',
-      retries,
-      '--fragment-retries',
-      retries,
-      '--extractor-retries',
-      retries,
-      '--retry-sleep',
-      'http:exp=1:8',
-      '--retry-sleep',
-      'fragment:exp=1:8'
-    );
-  }
-
-  args.push(request.metadata.url);
-
-  return args;
-}
-
 export class DownloadService {
   // Standalone downloads use the undefined key and remain exclusive.
   private readonly jobs = new Map<string | undefined, ActiveJob>();
+  private closing = false;
 
-  constructor(
-    private readonly binaryService: BinaryService,
-    private readonly usePreferences = true
-  ) {}
+  constructor(private readonly binaryService: BinaryService) {}
 
   isActive(): boolean {
     return this.jobs.size > 0;
@@ -427,7 +140,9 @@ export class DownloadService {
       return { ok: true, data: null };
     }
 
+    if (job.cancelled) return { ok: true, data: null };
     job.cancelled = true;
+    job.controller.abort();
     for (const child of job.children) {
       killProcessTree(child);
     }
@@ -435,11 +150,20 @@ export class DownloadService {
     return { ok: true, data: null };
   }
 
+  async cancelAndWait(): Promise<void> {
+    this.closing = true;
+    const active = Array.from(this.jobs.entries());
+    for (const [id] of active) this.cancel(id);
+    await Promise.all(active.map(([, job]) => job.done));
+  }
+
   async start(
     webContents: WebContents,
     request: DownloadStartRequest,
     options: DownloadStartOptions = {}
   ): Promise<IpcResult<DownloadProgress>> {
+    if (this.closing)
+      return { ok: false, error: { code: 'CANCELLED', message: 'Application is closing.' } };
     if (request.metadata.playlist) {
       return {
         ok: false,
@@ -458,32 +182,27 @@ export class DownloadService {
       };
     }
 
-    if (!this.usePreferences) {
-      request = {
-        ...request,
-        settings: {
-          ...request.settings,
-          speedLimitMbps: undefined,
-          retryFailedDownloads: undefined,
-          gpuVideoEncoding: undefined
-        }
-      };
-    }
-
-    const jobId = randomUUID();
-    const tempDir = join(app.getPath('temp'), 'cosmo-downloader', jobId);
     const logDir = join(app.getPath('userData'), 'logs');
-    const logPath = join(logDir, `${jobId}.log`);
-    ensureDirectory(tempDir);
-    ensureDirectory(logDir);
-
+    const logPath = join(logDir, `${randomUUID()}.log`);
+    const emit = (progress: DownloadProgress): void => {
+      const progressWithLogPath = progress.logPath ? progress : { ...progress, logPath };
+      const decorated = options.decorateProgress?.(progressWithLogPath) ?? progressWithLogPath;
+      // QueueService publishes its own item-scoped progress delta.
+      if (queueItemId == null && !webContents.isDestroyed()) {
+        webContents.send(IPC_CHANNELS.download.progress, decorated);
+      }
+      options.onProgress?.(decorated);
+    };
+    let finish!: () => void;
     const job: ActiveJob = {
-      tempDir,
-      logPath,
+      tempDir: '',
+      done: new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+      controller: new AbortController(),
       children: new Set(),
       cancelled: false,
-      decorateProgress: options.decorateProgress,
-      onProgress: options.onProgress
+      emit
     };
 
     const sendLogEvent = (channel: string, payload: unknown): void => {
@@ -493,31 +212,24 @@ export class DownloadService {
         }
       }
     };
-    const { append: appendLog, close: closeLog } = createLogWriter(logPath, (append) =>
-      sendLogEvent(IPC_CHANNELS.logs.append, append)
-    );
+    let writer: ReturnType<typeof createLogWriter> | undefined;
+    try {
+      mkdirSync(logDir, { recursive: true });
+      writer = createLogWriter(logPath, (append) => sendLogEvent(IPC_CHANNELS.logs.append, append));
+    } catch {
+      // A read-only profile should not prevent media export.
+    }
+    const appendLog = (chunk: string): void => writer?.append(chunk);
     job.appendLog = appendLog;
     this.jobs.set(queueItemId, job);
-    const emit = (progress: DownloadProgress): void => {
-      const progressWithLogPath = progress.logPath ? progress : { ...progress, logPath };
-      const decorated = options.decorateProgress?.(progressWithLogPath) ?? progressWithLogPath;
-      if (!webContents.isDestroyed()) {
-        webContents.send(IPC_CHANNELS.download.progress, decorated);
-        webContents.send(IPC_CHANNELS.download.state, decorated);
-      }
-      options.onProgress?.(decorated);
-    };
 
     try {
-      appendLog(
-        `[${new Date().toISOString()}] Download started\nTitle: ${request.metadata.title}\nURL: ${request.metadata.webpageUrl ?? request.metadata.url}\nLog: ${logPath}\n\n`
-      );
+      appendLog(`[${new Date().toISOString()}] Download started\n`);
       const binaries = this.binaryService.getPaths();
       const plan = createDownloadPlan(request.metadata, request.exportSettings);
       const trimRange = getFfmpegTrimRange(request);
-      const ffprobePath = hasExplicitCodecSelection(request.exportSettings)
-        ? requireFfprobePath(binaries)
-        : undefined;
+      const ffprobePath = requireFfprobePath(binaries);
+      job.tempDir = createStagingDirectory(this.resolveDestination(request));
 
       if (!trimRange && hasRequestedTrimWithoutDuration(request)) {
         appendLog(`[${new Date().toISOString()}] Trim skipped: media duration unavailable.\n`);
@@ -538,37 +250,33 @@ export class DownloadService {
         throw new Error('Download cancelled.');
       }
 
-      let needsFfmpegTranscode = plan.needsFfmpegTranscode;
-      if (!needsFfmpegTranscode && ffprobePath) {
-        const sourceProbe = await probeMediaFile(ffprobePath, sourceFile);
-        needsFfmpegTranscode = shouldTranscodeAfterSourceProbe(
-          plan.needsFfmpegTranscode,
-          request,
-          sourceProbe
-        );
-      }
+      const { signal } = job.controller;
+      const sourceProbe = await probeMediaFile(ffprobePath, sourceFile, signal);
+      signal.throwIfAborted();
+      assertRequiredStreams(request, sourceProbe);
+      const processing = planProcessing(request, sourceFile, sourceProbe, !!trimRange);
       let output = sourceFile;
-      if (needsFfmpegTranscode || trimRange) {
-        if (job.cancelled) throw new Error('Download cancelled.');
-        appendLog(`\n[${new Date().toISOString()}] Stage: processing\n`);
+      if (processing.strategy !== 'direct') {
+        appendLog(`\n[${new Date().toISOString()}] Stage: processing (${processing.strategy})\n`);
         emit({ stage: 'processing', stageLabel: 'Processing', percentage: 0 });
-        output = join(tempDir, `processed.${plan.targetExtension}`);
+        output = join(job.tempDir, `processed.${request.exportSettings.outputFormat}`);
         await this.runFfmpeg(job, binaries.ffmpeg, sourceFile, output, request, {
           trimRange,
-          transcode: needsFfmpegTranscode
+          processing
         });
-        if (ffprobePath && !job.cancelled) {
-          const processedProbe = await probeMediaFile(ffprobePath, output);
-          assertSelectedCodecs(request.exportSettings, processedProbe, 'processed output');
+        signal.throwIfAborted();
+        const processedProbe = await probeMediaFile(ffprobePath, output, signal);
+        assertRequiredStreams(request, processedProbe, sourceProbe);
+        assertSelectedCodecs(request.exportSettings, processedProbe, 'processed output');
+        if (!matchesContainer(output, processedProbe, request.exportSettings.outputFormat)) {
+          throw new Error('FFmpeg produced an unexpected output container.');
         }
       }
 
-      if (job.cancelled) throw new Error('Download cancelled.');
-      // Select an unused name immediately before the synchronous move. Parallel
-      // jobs targeting the same path cannot both claim it across an await.
+      signal.throwIfAborted();
+      // Resolve again at publication time in case a parallel job used this name.
       const destination = this.resolveDestination(request);
-      ensureDirectory(dirname(destination));
-      renameSync(output, destination);
+      publishOutput(output, destination);
       const progress = {
         stage: 'completed' as const,
         stageLabel: 'Completed',
@@ -576,13 +284,17 @@ export class DownloadService {
         outputPath: destination,
         logPath
       };
-      appendLog(`[${new Date().toISOString()}] Download completed\nOutput: ${destination}\n`);
+      appendLog(`[${new Date().toISOString()}] Download completed\n`);
       emit(progress);
       if (!options.suppressNotification)
-        void this.notifyCompleted(request.metadata.title, destination, request.metadata.thumbnail);
+        void this.notifyCompleted(
+          request.metadata.title,
+          destination,
+          request.metadata.thumbnail
+        ).catch(() => undefined);
       return { ok: true, data: progress };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactLog(error instanceof Error ? error.message : String(error));
       if (job.cancelled) {
         appendLog(`[${new Date().toISOString()}] Download cancelled.\n`);
         emit({ stage: 'cancelled', stageLabel: 'Cancelled', message: 'Download cancelled.' });
@@ -601,14 +313,21 @@ export class DownloadService {
 
       return { ok: false, error: { code: 'PROCESS_FAILED', message, details: logPath } };
     } finally {
-      this.jobs.delete(queueItemId);
-      await closeLog();
       try {
-        if (compactDownloadLogFile(logPath)) sendLogEvent(IPC_CHANNELS.logs.reset, logPath);
+        await removeStagingDirectory(job.tempDir);
       } catch {
-        // Log compaction must not change the terminal download result.
+        appendLog('Could not remove the temporary download folder.\n');
       }
-      removeTempDir(tempDir);
+      try {
+        await writer?.close();
+        if (writer && (await compactDownloadLogFile(logPath)))
+          sendLogEvent(IPC_CHANNELS.logs.reset, logPath);
+      } catch {
+        // Diagnostic failures must not replace a completed or cancelled download.
+      } finally {
+        this.jobs.delete(queueItemId);
+        finish();
+      }
     }
   }
 
@@ -618,7 +337,8 @@ export class DownloadService {
     const requestedPath = request.outputPath ?? request.exportSettings.savePath;
     if (requestedPath) {
       const parsed = parse(requestedPath);
-      const outputExtension = extname(requestedPath).replace(/^\./, '') || extension;
+      // A saved path can predate the latest format selection.
+      const outputExtension = parsed.ext.toLowerCase() === '.' + extension ? parsed.ext : extension;
       return createFinalDestinationPath(
         parsed.dir,
         parsed.name,
@@ -627,19 +347,14 @@ export class DownloadService {
       );
     }
 
-    const directory =
-      (this.usePreferences
-        ? downloadDirectory(request.settings)
-        : request.settings.defaultDownloadLocation) || app.getPath('downloads');
+    const directory = downloadDirectory(request.settings) || app.getPath('downloads');
     return createFinalDestinationPath(
       directory,
-      this.usePreferences
-        ? formatFileName(
-            request.settings.fileNameTemplate ?? '{title}',
-            request.metadata,
-            request.exportSettings
-          )
-        : request.metadata.title,
+      formatFileName(
+        request.settings.fileNameTemplate ?? '{title}',
+        request.metadata,
+        request.exportSettings
+      ),
       extension,
       request.settings.createFolderPerDownload
     );
@@ -668,17 +383,24 @@ export class DownloadService {
         detached: process.platform !== 'win32'
       });
       job.children.add(child);
-      const stderrLines: string[] = [];
+      let stderrTail = '';
       const parseProgress = createYtdlpProgressParser();
+      let finalizedPath: string | undefined;
       const buffers = { stdout: '', stderr: '' };
       const handleChunk = (channel: keyof typeof buffers, chunk: string): void => {
         const lines = (buffers[channel] + chunk).split(/\r?\n/);
-        buffers[channel] = lines.pop() ?? '';
+        buffers[channel] = (lines.pop() ?? '').slice(-65536);
 
         for (const line of lines) {
+          if (channel === 'stdout' && line.startsWith(OUTPUT_PREFIX)) {
+            finalizedPath = line.slice(OUTPUT_PREFIX.length);
+            continue;
+          }
+          if (channel === 'stdout' && !line.startsWith('cosmo-formats|'))
+            job.appendLog?.(line + '\n');
           const parsed = parseProgress(line);
           if (parsed) {
-            this.emitProgress(job, {
+            job.emit({
               stage: 'downloading',
               stageLabel: 'Downloading',
               ...parsed
@@ -690,12 +412,11 @@ export class DownloadService {
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
-        job.appendLog?.(chunk);
         handleChunk('stdout', chunk);
       });
       child.stderr.on('data', (chunk: string) => {
         job.appendLog?.(chunk);
-        stderrLines.push(chunk);
+        stderrTail = (stderrTail + chunk).slice(-32768);
         handleChunk('stderr', chunk);
       });
       child.on('error', (error) => {
@@ -710,12 +431,13 @@ export class DownloadService {
         }
 
         if (exitCode !== 0) {
-          reject(new Error(getYtDlpErrorMessage(stderrLines.join(''), exitCode)));
+          reject(new Error(getYtDlpErrorMessage(stderrTail, exitCode)));
           return;
         }
 
         try {
-          resolve(findDownloadedFile(job.tempDir));
+          if (buffers.stdout) handleChunk('stdout', '\n');
+          resolve(finalizedSource(job.tempDir, finalizedPath));
         } catch (error) {
           reject(error);
         }
@@ -732,23 +454,17 @@ export class DownloadService {
     options: FfmpegProcessingOptions
   ): Promise<void> {
     const duration = getTrimDurationSeconds(options.trimRange) ?? request.metadata.duration;
-    if (!options.transcode) {
-      if (!options.trimRange) {
-        throw new Error('FFmpeg stream-copy processing requires an active trim range.');
-      }
-      const args = buildFfmpegStreamCopyTrimArgs(request, inputPath, outputPath, options.trimRange);
-      return this.executeFfmpeg(job, ffmpegPath, args, duration);
-    }
-
-    const encoding = isAudioOnlyFormat(request.exportSettings.outputFormat)
-      ? 'cpu'
-      : await selectEncoding(request.settings.gpuVideoEncoding);
+    const encoding =
+      isAudioOnlyFormat(request.exportSettings.outputFormat) || options.processing.copyVideo
+        ? 'cpu'
+        : await selectEncoding(request.settings.gpuVideoEncoding);
     const args = buildFfmpegTranscodeArgs(
       request,
       inputPath,
       outputPath,
       options.trimRange,
-      encoding
+      encoding,
+      options.processing
     );
     const encoderIndex = args.indexOf('-c:v');
     const encoder = encoderIndex >= 0 ? args[encoderIndex + 1] : undefined;
@@ -763,7 +479,8 @@ export class DownloadService {
         inputPath,
         outputPath,
         options.trimRange,
-        'cpu'
+        'cpu',
+        options.processing
       );
       await this.executeFfmpeg(job, ffmpegPath, fallback, duration);
     }
@@ -782,7 +499,7 @@ export class DownloadService {
         detached: process.platform !== 'win32'
       });
       job.children.add(child);
-      const stderrLines: string[] = [];
+      let stderrTail = '';
       let progressBuffer = '';
 
       child.stdout.setEncoding('utf8');
@@ -790,7 +507,7 @@ export class DownloadService {
       child.stdout.on('data', (chunk: string) => {
         job.appendLog?.(chunk);
         const parsed = parseFfmpegProgressChunk(progressBuffer, chunk, progressDurationSeconds);
-        progressBuffer = parsed.buffer;
+        progressBuffer = parsed.buffer.slice(-65536);
         if (parsed.progress) {
           if (parsed.progress.percentage != null) {
             job.processingPercentage = Math.max(
@@ -798,7 +515,7 @@ export class DownloadService {
               parsed.progress.percentage
             );
           }
-          this.emitProgress(job, {
+          job.emit({
             stage: 'processing',
             stageLabel: 'Processing',
             ...parsed.progress,
@@ -808,7 +525,7 @@ export class DownloadService {
       });
       child.stderr.on('data', (chunk: string) => {
         job.appendLog?.(chunk);
-        stderrLines.push(chunk);
+        stderrTail = (stderrTail + chunk).slice(-32768);
       });
       child.on('error', reject);
       child.on('close', (exitCode) => {
@@ -819,26 +536,13 @@ export class DownloadService {
         }
 
         if (exitCode !== 0) {
-          reject(new Error(stderrLines.join('').trim() || `FFmpeg exited with code ${exitCode}.`));
+          reject(new Error(stderrTail.trim() || `FFmpeg exited with code ${exitCode}.`));
           return;
         }
 
         resolve();
       });
     });
-  }
-
-  private emitProgress(job: ActiveJob, progress: DownloadProgress): void {
-    const progressWithLogPath = progress.logPath ? progress : { ...progress, logPath: job.logPath };
-    const decorated = job.decorateProgress?.(progressWithLogPath) ?? progressWithLogPath;
-    job.onProgress?.(decorated);
-
-    for (const contents of allWebContents.getAllWebContents()) {
-      if (!contents.isDestroyed()) {
-        contents.send(IPC_CHANNELS.download.progress, decorated);
-        contents.send(IPC_CHANNELS.download.state, decorated);
-      }
-    }
   }
 
   private async notifyCompleted(
@@ -851,6 +555,7 @@ export class DownloadService {
     }
 
     const thumbnailImage = await fetchThumbnailImage(thumbnailUrl);
+    if (this.closing) return;
 
     new Notification({
       title: 'Download complete',

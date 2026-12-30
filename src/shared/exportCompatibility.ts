@@ -1,5 +1,5 @@
-import { AUDIO_CODECS, VIDEO_CODECS } from './formatOptions'
-import type { AudioCodec, ExportSettings, OutputFormat, VideoCodec } from './types'
+import { AUDIO_CODECS, VIDEO_CODECS } from './formatOptions';
+import type { AudioCodec, ExportSettings, OutputFormat, VideoCodec } from './types';
 
 const ALLOWED_VIDEO_CODECS: Record<OutputFormat, readonly VideoCodec[]> = {
   mp4: ['auto', 'av1', 'h265', 'h264'],
@@ -8,7 +8,7 @@ const ALLOWED_VIDEO_CODECS: Record<OutputFormat, readonly VideoCodec[]> = {
   webm: ['auto', 'av1', 'vp9'],
   mp3: ['auto'],
   wav: ['auto']
-}
+};
 
 const ALLOWED_AUDIO_CODECS: Record<OutputFormat, readonly AudioCodec[]> = {
   mp4: ['auto', 'aac', 'm4a', 'mp3'],
@@ -17,25 +17,25 @@ const ALLOWED_AUDIO_CODECS: Record<OutputFormat, readonly AudioCodec[]> = {
   webm: ['auto', 'opus', 'vorbis'],
   mp3: ['auto'],
   wav: ['auto']
-}
+};
 
 export function isVideoCodecAllowedForFormat(
   outputFormat: OutputFormat,
   videoCodec: VideoCodec
 ): boolean {
-  return ALLOWED_VIDEO_CODECS[outputFormat].includes(videoCodec)
+  return ALLOWED_VIDEO_CODECS[outputFormat].includes(videoCodec);
 }
 
 export function isAudioCodecAllowedForFormat(
   outputFormat: OutputFormat,
   audioCodec: AudioCodec
 ): boolean {
-  return ALLOWED_AUDIO_CODECS[outputFormat].includes(audioCodec)
+  return ALLOWED_AUDIO_CODECS[outputFormat].includes(audioCodec);
 }
 
 export function getDisabledCodecOptions(settings: Pick<ExportSettings, 'outputFormat'>): {
-  video: VideoCodec[]
-  audio: AudioCodec[]
+  video: VideoCodec[];
+  audio: AudioCodec[];
 } {
   return {
     video: VIDEO_CODECS.filter(
@@ -44,7 +44,7 @@ export function getDisabledCodecOptions(settings: Pick<ExportSettings, 'outputFo
     audio: AUDIO_CODECS.filter(
       (codec) => !isAudioCodecAllowedForFormat(settings.outputFormat, codec)
     )
-  }
+  };
 }
 
 export function coerceExportSettingsForFormat(
@@ -60,5 +60,5 @@ export function coerceExportSettingsForFormat(
     audioCodec: isAudioCodecAllowedForFormat(outputFormat, exportSettings.audioCodec)
       ? exportSettings.audioCodec
       : 'auto'
-  }
+  };
 }

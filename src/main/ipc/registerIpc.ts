@@ -121,7 +121,7 @@ export function registerIpcHandlers({
       : undefined
   );
   const scrubPreviewService = new ScrubPreviewService(cacheBudgetCoordinator);
-  const downloadService = new DownloadService(binaryService, enablePreferences);
+  const downloadService = new DownloadService(binaryService);
   const historyService = new HistoryService(
     undefined,
     () => settingsService.get().historyLimitItems,

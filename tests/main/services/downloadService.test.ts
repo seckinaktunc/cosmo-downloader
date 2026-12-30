@@ -6,14 +6,14 @@ import { DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
 import type { AppSettings, DownloadStartRequest, VideoMetadata } from '@shared/types';
 import {
   DownloadService,
-  buildFfmpegStreamCopyTrimArgs,
+  createFinalDestinationPath,
+  getYtDlpErrorMessage
+} from '@main/services/downloadService';
+import {
   buildFfmpegTranscodeArgs,
   buildYtDlpArgs,
-  createFinalDestinationPath,
-  getFfmpegTrimRange,
-  getYtDlpErrorMessage,
-  shouldTranscodeAfterSourceProbe
-} from '@main/services/downloadService';
+  getFfmpegTrimRange
+} from '@main/services/downloadArguments';
 import { createDownloadPlan } from '@main/services/formatPlanner';
 
 vi.mock('electron', () => ({
@@ -132,7 +132,6 @@ describe('buildFfmpegTranscodeArgs', () => {
       }
     );
     const plan = createDownloadPlan(highRate.metadata, highRate.exportSettings);
-    expect(plan.needsFfmpegTranscode).toBe(false);
     expect(plan.formatSelector).toBe(
       'bestvideo[height=4320][fps=119.88]+bestaudio/best[height=4320][fps=119.88]/bestvideo[height=4320][fps=119.88]'
     );
@@ -152,7 +151,6 @@ describe('buildFfmpegTranscodeArgs', () => {
       }
     );
     const plan = createDownloadPlan(saved.metadata, saved.exportSettings);
-    expect(plan.needsFfmpegTranscode).toBe(false);
     expect(plan.formatSelector).not.toContain('[fps=120]');
     expect(buildFfmpegTranscodeArgs(saved, 'input.mkv', 'output.mp4')).not.toContain('-r');
   });
@@ -214,26 +212,31 @@ describe('buildFfmpegTranscodeArgs', () => {
   });
 });
 
-describe('buildFfmpegStreamCopyTrimArgs', () => {
-  it('uses stream copy for direct/remux trimmed downloads', () => {
+describe('FFmpeg container encoders', () => {
+  it.each([
+    ['mp4', 'auto', 'aac'],
+    ['mov', 'auto', 'aac'],
+    ['mkv', 'auto', 'aac'],
+    ['webm', 'auto', 'libopus'],
+    ['webm', 'vorbis', 'libvorbis'],
+    ['webm', 'opus', 'libopus'],
+    ['mp3', 'auto', 'libmp3lame'],
+    ['wav', 'auto', 'pcm_s16le']
+  ] as const)('selects %s/%s as %s', (outputFormat, audioCodec, encoder) => {
+    const args = buildFfmpegTranscodeArgs(
+      request({ outputFormat, audioCodec }),
+      'input.mkv',
+      'output.' + outputFormat
+    );
+    expect(args[args.indexOf('-c:a') + 1]).toBe(encoder);
+  });
+
+  it('uses accurate seeking and never copies a non-keyframe trim', () => {
     const trimmedRequest = request({ trimStartSeconds: 5, trimEndSeconds: 15 });
     const trimRange = getFfmpegTrimRange(trimmedRequest);
-
-    expect(trimRange).not.toBeNull();
-    if (!trimRange) {
-      throw new Error('Expected active trim range');
-    }
-
-    const args = buildFfmpegStreamCopyTrimArgs(
-      trimmedRequest,
-      'input.mkv',
-      'output.mp4',
-      trimRange
-    );
-
-    expect(args).toEqual(expect.arrayContaining(['-ss', '0:05', '-t', '0:10']));
-    expect(args).toEqual(expect.arrayContaining(['-c', 'copy']));
-    expect(args).toContain('output.mp4');
+    const args = buildFfmpegTranscodeArgs(trimmedRequest, 'input.mkv', 'output.mp4', trimRange);
+    expect(args).toEqual(expect.arrayContaining(['-ss', '0:05', '-t', '0:10', 'libx264', 'aac']));
+    expect(args).not.toContain('copy');
   });
 });
 
@@ -280,7 +283,9 @@ describe('buildYtDlpArgs', () => {
       for (const flag of ['--retries', '--fragment-retries', '--extractor-retries']) {
         expect(args[args.indexOf(flag) + 1]).toBe(String(retryFailedDownloads));
       }
-      expect(args.at(-1)).toBe(metadata.url);
+      expect(args).toContain('--abort-on-unavailable-fragments');
+      expect(args).toContain('after_move:cosmo-output|%(filepath)j');
+      expect(args.slice(-2)).toEqual(['--', metadata.url]);
     }
   );
 
@@ -416,48 +421,5 @@ describe('resolveDestination', () => {
 
     expect(normalize(destination)).toBe(normalize('/downloads/Video.mp4'));
     expect(vi.mocked(dialog.showSaveDialog)).not.toHaveBeenCalled();
-  });
-});
-
-describe('shouldTranscodeAfterSourceProbe', () => {
-  it('keeps direct output when selected codecs already match the downloaded file', () => {
-    expect(
-      shouldTranscodeAfterSourceProbe(false, request({ videoCodec: 'h264', audioCodec: 'aac' }), {
-        streams: [
-          { codec_type: 'video', codec_name: 'h264' },
-          { codec_type: 'audio', codec_name: 'aac' }
-        ]
-      })
-    ).toBe(false);
-  });
-
-  it('switches to transcode when selected codecs do not match the downloaded file', () => {
-    expect(
-      shouldTranscodeAfterSourceProbe(false, request({ videoCodec: 'h264', audioCodec: 'aac' }), {
-        streams: [
-          { codec_type: 'video', codec_name: 'vp9' },
-          { codec_type: 'audio', codec_name: 'opus' }
-        ]
-      })
-    ).toBe(true);
-  });
-
-  it('does not require ffprobe-driven transcode when codecs are automatic', () => {
-    expect(
-      shouldTranscodeAfterSourceProbe(false, request({}), {
-        streams: [
-          { codec_type: 'video', codec_name: 'vp9' },
-          { codec_type: 'audio', codec_name: 'opus' }
-        ]
-      })
-    ).toBe(false);
-  });
-
-  it('preserves an existing transcode requirement', () => {
-    expect(
-      shouldTranscodeAfterSourceProbe(true, request({ videoCodec: 'h264' }), {
-        streams: [{ codec_type: 'video', codec_name: 'h264' }]
-      })
-    ).toBe(true);
   });
 });

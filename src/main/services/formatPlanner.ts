@@ -1,122 +1,32 @@
-import type { ExportSettings, OutputFormat, VideoFormat, VideoMetadata } from '../../shared/types';
+import { extname } from 'node:path';
+import type { DownloadStartRequest, ExportSettings, VideoMetadata } from '../../shared/types';
 import { isAudioOnlyFormat } from '../../shared/formatOptions';
 import { selectVideoStreams } from '../../shared/sourceFormats';
-
-export type ProcessingStrategy = 'direct' | 'remux' | 'transcode';
+import { audioCodecMatches, videoCodecMatches, type MediaProbeResult } from './mediaProbe';
 
 export type DownloadPlan = {
-  strategy: ProcessingStrategy;
   formatSelector: string;
-  targetExtension: OutputFormat;
-  needsFfmpegTranscode: boolean;
-  ytdlpMergeFormat?: OutputFormat;
-  selectedHeight?: number;
+  ytdlpMergeFormat?: string;
 };
 
-const PRORES_CODEC_MARKERS = ['prores', 'apch', 'apcn', 'apcs', 'apco', 'ap4h', 'ap4x'] as const;
+export type ProcessingPlan = {
+  strategy: 'direct' | 'remux' | 'transcode';
+  copyVideo: boolean;
+  copyAudio: boolean;
+};
 
-function normalizeCodec(codec?: string): string {
-  return (codec ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
-function codecMatches(codec: string | undefined, requested: string): boolean {
-  const normalized = normalizeCodec(codec);
-  if (requested === 'h264') return normalized.includes('h264') || normalized.includes('avc');
-  if (requested === 'h265') return normalized.includes('h265') || normalized.includes('hevc');
-  if (requested === 'av1') return normalized.includes('av01') || normalized.includes('av1');
-  if (requested === 'vp9') return normalized.includes('vp9') || normalized.includes('vp09');
-  if (requested === 'prores')
-    return PRORES_CODEC_MARKERS.some((marker) => normalized.includes(marker));
-  if (requested === 'aac' || requested === 'm4a')
-    return normalized.includes('aac') || normalized.includes('mp4a');
-  if (requested === 'opus') return normalized.includes('opus');
-  if (requested === 'vorbis') return normalized.includes('vorbis');
-  if (requested === 'mp3') return normalized.includes('mp3');
-  return false;
-}
-
-function containerMatches(format: VideoFormat, outputFormat: OutputFormat): boolean {
-  const extension = format.extension.toLowerCase();
-  const container = (format.container ?? '').toLowerCase();
-  return extension === outputFormat || container.includes(outputFormat);
-}
-
-function compatibleWithWebm(format: VideoFormat): boolean {
-  const videoCodec = normalizeCodec(format.videoCodec);
-  const audioCodec = normalizeCodec(format.audioCodec);
-  const videoOk =
-    !videoCodec ||
-    videoCodec === 'none' ||
-    videoCodec.includes('vp9') ||
-    videoCodec.includes('vp8') ||
-    videoCodec.includes('av01') ||
-    videoCodec.includes('av1');
-  const audioOk =
-    !audioCodec ||
-    audioCodec === 'none' ||
-    audioCodec.includes('opus') ||
-    audioCodec.includes('vorbis');
-  return videoOk && audioOk;
-}
-
-function compatibleWithMp4(format: VideoFormat): boolean {
-  const videoCodec = normalizeCodec(format.videoCodec);
-  const audioCodec = normalizeCodec(format.audioCodec);
-  const videoOk =
-    !videoCodec ||
-    videoCodec === 'none' ||
-    videoCodec.includes('h264') ||
-    videoCodec.includes('avc') ||
-    videoCodec.includes('h265') ||
-    videoCodec.includes('hevc') ||
-    videoCodec.includes('av01') ||
-    videoCodec.includes('av1');
-  const audioOk =
-    !audioCodec ||
-    audioCodec === 'none' ||
-    audioCodec.includes('aac') ||
-    audioCodec.includes('mp4a') ||
-    audioCodec.includes('mp3');
-  return videoOk && audioOk;
-}
-
-function compatibleWithMov(format: VideoFormat): boolean {
-  const videoCodec = normalizeCodec(format.videoCodec);
-  const audioCodec = normalizeCodec(format.audioCodec);
-  const videoOk =
-    !videoCodec ||
-    videoCodec === 'none' ||
-    videoCodec.includes('h264') ||
-    videoCodec.includes('avc') ||
-    videoCodec.includes('h265') ||
-    videoCodec.includes('hevc') ||
-    PRORES_CODEC_MARKERS.some((marker) => videoCodec.includes(marker));
-  const audioOk =
-    !audioCodec ||
-    audioCodec === 'none' ||
-    audioCodec.includes('aac') ||
-    audioCodec.includes('mp4a') ||
-    audioCodec.includes('alac') ||
-    audioCodec.includes('pcm') ||
-    audioCodec.includes('mp3');
-  return videoOk && audioOk;
-}
-
-function requiresCodecConversion(
-  format: VideoFormat | undefined,
-  settings: ExportSettings
-): boolean {
-  if (!format) {
-    return false;
-  }
-
-  const videoNeedsConversion =
-    settings.videoCodec !== 'auto' && !codecMatches(format.videoCodec, settings.videoCodec);
-  const audioNeedsConversion =
-    settings.audioCodec !== 'auto' && !codecMatches(format.audioCodec, settings.audioCodec);
-
-  return videoNeedsConversion || audioNeedsConversion;
-}
+// FFprobe reports decoder names, not the friendly aliases shown in settings.
+// Matroska can preserve either stream without these narrower container rules.
+const passthrough: Record<
+  Exclude<ExportSettings['outputFormat'], 'mkv'>,
+  { video: string[]; audio: string[] }
+> = {
+  mp4: { video: ['h264', 'hevc', 'av1'], audio: ['aac', 'mp3'] },
+  mov: { video: ['h264', 'hevc', 'prores'], audio: ['aac', 'mp3', 'alac'] },
+  webm: { video: ['vp8', 'vp9', 'av1'], audio: ['opus', 'vorbis'] },
+  mp3: { video: [], audio: ['mp3'] },
+  wav: { video: [], audio: ['pcm_s16le'] }
+};
 
 function makeFormatSelector(
   settings: ExportSettings,
@@ -131,7 +41,10 @@ function makeFormatSelector(
       ? ''
       : `[height${exactHeight ? '=' : '<='}${settings.resolution}]`;
   const filter = height + (rateMode === 'source' ? `[fps=${settings.frameRate}]` : '');
-  const fallback = exactHeight || rateMode === 'source' ? `bestvideo${filter}` : 'best';
+  const fallback =
+    !filter || exactHeight || rateMode === 'source'
+      ? `bestvideo${filter}`
+      : `best/bestvideo${filter}`;
   return `bestvideo${filter}+bestaudio/best${filter}/${fallback}`;
 }
 
@@ -139,54 +52,102 @@ export function createDownloadPlan(
   metadata: VideoMetadata,
   settings: ExportSettings
 ): DownloadPlan {
-  const streams = selectVideoStreams(metadata, settings);
-  const formatSelector = makeFormatSelector(settings, streams);
-  const bestFormat = streams.formats.sort((a, b) => (b.height ?? 0) - (a.height ?? 0))[0];
-  const codecConversion = requiresCodecConversion(bestFormat, settings);
-  const audioOnly = isAudioOnlyFormat(settings.outputFormat);
-  const bitrateConversion = settings.audioBitrate !== 'auto' || settings.videoBitrate !== 'auto';
-  const webmCodecMismatch =
-    settings.outputFormat === 'webm' && bestFormat != null && !compatibleWithWebm(bestFormat);
-  const mp4CodecMismatch =
-    settings.outputFormat === 'mp4' && bestFormat != null && !compatibleWithMp4(bestFormat);
-  const movCodecMismatch =
-    settings.outputFormat === 'mov' && bestFormat != null && !compatibleWithMov(bestFormat);
-
-  if (
-    audioOnly ||
-    codecConversion ||
-    streams.rateMode === 'convert' ||
-    bitrateConversion ||
-    webmCodecMismatch ||
-    mp4CodecMismatch ||
-    movCodecMismatch
-  ) {
-    return {
-      strategy: 'transcode',
-      formatSelector,
-      targetExtension: settings.outputFormat,
-      needsFfmpegTranscode: true,
-      selectedHeight: settings.resolution === 'auto' ? undefined : settings.resolution
-    };
-  }
-
-  if (bestFormat && containerMatches(bestFormat, settings.outputFormat)) {
-    return {
-      strategy: 'direct',
-      formatSelector,
-      targetExtension: settings.outputFormat,
-      needsFfmpegTranscode: false,
-      ytdlpMergeFormat: settings.outputFormat,
-      selectedHeight: settings.resolution === 'auto' ? undefined : settings.resolution
-    };
-  }
-
+  const output = settings.outputFormat;
   return {
-    strategy: 'remux',
-    formatSelector,
-    targetExtension: settings.outputFormat,
-    needsFfmpegTranscode: false,
-    ytdlpMergeFormat: settings.outputFormat,
-    selectedHeight: settings.resolution === 'auto' ? undefined : settings.resolution
+    formatSelector: makeFormatSelector(settings, selectVideoStreams(metadata, settings)),
+    // A metadata entry only describes a candidate. yt-dlp can choose different
+    // streams, so allow Matroska as a lossless intermediate when merging.
+    ytdlpMergeFormat: isAudioOnlyFormat(output)
+      ? undefined
+      : output === 'mp4' || output === 'webm'
+        ? `${output}/mkv`
+        : 'mkv'
+  };
+}
+
+export function matchesContainer(
+  filePath: string,
+  probe: MediaProbeResult,
+  output: ExportSettings['outputFormat']
+): boolean {
+  const names = probe.format?.format_name?.split(',') ?? [];
+  // FFprobe groups related formats under one demuxer. Check both the final
+  // extension and the major brand for QuickTime versus MP4.
+  if (extname(filePath).toLowerCase() !== '.' + output) return false;
+  if (output === 'mkv') return names.includes('matroska');
+  const brand = probe.format?.tags?.major_brand?.trim();
+  if (output === 'mov' && brand && brand !== 'qt') return false;
+  if (output === 'mp4' && brand === 'qt') return false;
+  return names.includes(output);
+}
+
+export function assertRequiredStreams(
+  request: DownloadStartRequest,
+  probe: MediaProbeResult,
+  source?: MediaProbeResult
+): void {
+  const { metadata, exportSettings: settings } = request;
+  const audioOnly = isAudioOnlyFormat(settings.outputFormat);
+  const audioSource =
+    metadata.formats.length > 0 &&
+    metadata.formats.every((f) => f.videoCodec === 'none' || f.extension === 'mhtml');
+  const requiresVideo =
+    !audioOnly &&
+    (!audioSource ||
+      settings.videoCodec !== 'auto' ||
+      source?.streams.some((s) => s.codec_type === 'video'));
+  const requiresAudio =
+    audioOnly ||
+    audioSource ||
+    settings.audioCodec !== 'auto' ||
+    metadata.audioCodecs.some((codec) => codec !== 'none' && codec !== 'unknown') ||
+    source?.streams.some((s) => s.codec_type === 'audio');
+  if (requiresVideo && !probe.streams.some((s) => s.codec_type === 'video' && s.codec_name)) {
+    throw new Error('Expected media with a video stream.');
+  }
+  if (requiresAudio && !probe.streams.some((s) => s.codec_type === 'audio' && s.codec_name)) {
+    throw new Error('Expected media with an audio stream.');
+  }
+}
+
+// Decide only after probing the downloaded file. Bitrate, encoder and frame
+// rate changes to one stream should not re-encode its compatible counterpart.
+export function planProcessing(
+  request: DownloadStartRequest,
+  filePath: string,
+  probe: MediaProbeResult,
+  trimmed: boolean
+): ProcessingPlan {
+  const { exportSettings: settings } = request;
+  const output = settings.outputFormat;
+  const audioOnly = isAudioOnlyFormat(output);
+  const video = probe.streams.find((s) => s.codec_type === 'video');
+  const audio = probe.streams.find((s) => s.codec_type === 'audio');
+  const videoCompatible =
+    output === 'mkv' || passthrough[output].video.includes(video?.codec_name ?? '');
+  const audioCompatible =
+    output === 'mkv' ||
+    passthrough[output].audio.includes(audio?.codec_name ?? '') ||
+    (output === 'mov' && audio?.codec_name?.startsWith('pcm_'));
+  const copyVideo =
+    !audioOnly &&
+    !!video &&
+    !trimmed &&
+    videoCompatible &&
+    settings.videoBitrate === 'auto' &&
+    videoCodecMatches(video, settings.videoCodec) &&
+    selectVideoStreams(request.metadata, settings).rateMode !== 'convert';
+  const copyAudio =
+    !!audio &&
+    !trimmed &&
+    !!audioCompatible &&
+    settings.audioBitrate === 'auto' &&
+    audioCodecMatches(audio, settings.audioCodec);
+  const transcode = (!audioOnly && video && !copyVideo) || (audio && !copyAudio);
+  const remux = (audioOnly && video) || !matchesContainer(filePath, probe, output);
+  return {
+    strategy: transcode ? 'transcode' : remux ? 'remux' : 'direct',
+    copyVideo,
+    copyAudio
   };
 }
