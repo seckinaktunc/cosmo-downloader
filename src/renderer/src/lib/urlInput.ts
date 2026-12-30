@@ -1,20 +1,19 @@
-import { extractFirstValidUrlFromText } from '../../../shared/url'
-import { classifyVideoUrl } from './videoUrlClassifier'
+import { classifyVideoUrl, extractFirstValidUrlFromText } from '@shared/url';
 
 export function getValidClipboardUrl(text: string): string | null {
-  return extractFirstValidUrlFromText(text)
+  return extractFirstValidUrlFromText(text);
 }
 
 export async function readValidClipboardUrl(): Promise<string | null> {
-  const result = await window.cosmo.clipboard.readText()
-  return result.ok ? getValidClipboardUrl(result.data) : null
+  const result = await window.cosmo.clipboard.readText();
+  return result.ok ? getValidClipboardUrl(result.data) : null;
 }
 
 export function getValidLookingSingleVideoUrl(text: string): string | null {
-  const url = extractFirstValidUrlFromText(text)
+  const url = extractFirstValidUrlFromText(text);
   if (!url) {
-    return null
+    return null;
   }
 
-  return classifyVideoUrl(url) === 'single' ? url : null
+  return classifyVideoUrl(url) === 'single' ? url : null;
 }

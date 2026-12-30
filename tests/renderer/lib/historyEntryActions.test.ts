@@ -3,7 +3,7 @@ import {
   canStartHistoryDirectDownload,
   getHistoryQueueAction,
   isHistoryEntryEditable
-} from '@renderer/lib/historyEntryActions';
+} from '@shared/historyEntryCapabilities';
 
 describe('getHistoryQueueAction', () => {
   it('returns download for fetched entries', () => {

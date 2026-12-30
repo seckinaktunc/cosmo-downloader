@@ -120,13 +120,10 @@ beforeEach(() => {
     error: undefined
   });
   useUiStore.setState({
-    activePanel: 'metadata',
-    previousMediaPanel: 'metadata',
     activeContent: 'exportSettings',
     activeExportTarget: null,
     previewExportSettings: DEFAULT_EXPORT_SETTINGS,
-    lastEditableExportSettings: DEFAULT_EXPORT_SETTINGS,
-    mediaOverviewWidthPercent: 30
+    lastEditableExportSettings: DEFAULT_EXPORT_SETTINGS
   });
 });
 
@@ -146,6 +143,97 @@ describe('useQueueStore duplicate handling', () => {
     expect(added).toBeNull();
     expect(useQueueStore.getState().items).toEqual([existing]);
     expect(useQueueStore.getState().error).toBeUndefined();
+  });
+});
+
+describe('useQueueStore export edits', () => {
+  it('blocks starts and retries waiting on a rejected edit, including during rollback', async () => {
+    const item = queueItem('edited', 'pending');
+    const snapshot = { items: [item], paused: true };
+    installQueueMock(snapshot);
+    const store = useQueueStore.getState();
+    await store.load();
+    const rollback = Promise.withResolvers<IpcResult<QueueSnapshot>>();
+    const reading = Promise.withResolvers<void>();
+    vi.mocked(window.cosmo.queue.get).mockImplementationOnce(() => {
+      reading.resolve();
+      return rollback.promise;
+    });
+    vi.mocked(window.cosmo.queue.updateExportSettings).mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Edit rejected.' }
+    });
+    vi.mocked(window.cosmo.queue.start).mockResolvedValue(ok(snapshot));
+    vi.mocked(window.cosmo.queue.resume).mockResolvedValue(ok(snapshot));
+    vi.mocked(window.cosmo.queue.retry).mockResolvedValue(ok(snapshot));
+    const edit = store.updateExportSettings(item.id, {
+      ...item.exportSettings,
+      outputFormat: 'mp3'
+    });
+    const start = store.start();
+    await reading.promise;
+    const resume = store.resume();
+    const retry = store.retry(item.id);
+    expect(useQueueStore.getState().items[0].exportSettings.outputFormat).toBe('mp3');
+    rollback.resolve(ok(snapshot));
+    await Promise.all([edit, start, resume]);
+    expect(await retry).toBe(false);
+    expect(window.cosmo.queue.start).not.toHaveBeenCalled();
+    expect(window.cosmo.queue.resume).not.toHaveBeenCalled();
+    expect(window.cosmo.queue.retry).not.toHaveBeenCalled();
+    expect(useQueueStore.getState().items[0].exportSettings.outputFormat).toBe('mp4');
+    expect(useQueueStore.getState().error).toBe('Edit rejected.');
+
+    // A new action after rollback sees the restored settings.
+    await store.start();
+    expect(window.cosmo.queue.start).toHaveBeenCalledOnce();
+  });
+
+  it('does not let an old rollback undo a newer acknowledged save', async () => {
+    const item = queueItem('edited', 'pending');
+    const snapshot = { items: [item], paused: true };
+    installQueueMock(snapshot);
+    const store = useQueueStore.getState();
+    await store.load();
+    const rollback = Promise.withResolvers<IpcResult<QueueSnapshot>>();
+    const reading = Promise.withResolvers<void>();
+    vi.mocked(window.cosmo.queue.get).mockImplementationOnce(() => {
+      reading.resolve();
+      return rollback.promise;
+    });
+    const latest = { ...item.exportSettings, outputFormat: 'webm' as const };
+    vi.mocked(window.cosmo.queue.updateExportSettings)
+      .mockRejectedValueOnce(new Error('Save failed.'))
+      .mockResolvedValueOnce(ok(latest));
+    const edit = store.updateExportSettings(item.id, {
+      ...item.exportSettings,
+      outputFormat: 'mp3'
+    });
+    await reading.promise;
+    await store.updateExportSettings(item.id, latest);
+    rollback.resolve(ok(snapshot));
+    await edit;
+    expect(useQueueStore.getState().items[0].exportSettings).toEqual(latest);
+    expect(useQueueStore.getState().error).toBeUndefined();
+  });
+
+  it('restores the previous settings if the save and reload both fail', async () => {
+    const item = queueItem('edited', 'pending');
+    installQueueMock({ items: [item], paused: true });
+    const store = useQueueStore.getState();
+    await store.load();
+    vi.mocked(window.cosmo.queue.get).mockRejectedValueOnce(new Error('Disconnected.'));
+    vi.mocked(window.cosmo.queue.updateExportSettings).mockRejectedValueOnce(
+      new Error('Disconnected.')
+    );
+    const edit = store.updateExportSettings(item.id, {
+      ...item.exportSettings,
+      outputFormat: 'mp3'
+    });
+    expect(await store.flushExportSettingsSaves()).toBe(false);
+    await edit;
+    expect(useQueueStore.getState().items[0].exportSettings).toEqual(item.exportSettings);
+    expect(useQueueStore.getState().error).toBeDefined();
   });
 });
 

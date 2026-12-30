@@ -167,13 +167,10 @@ beforeEach(() => {
     error: undefined
   });
   useUiStore.setState({
-    activePanel: 'metadata',
-    previousMediaPanel: 'metadata',
     activeContent: 'exportSettings',
     activeExportTarget: null,
     previewExportSettings: DEFAULT_EXPORT_SETTINGS,
-    lastEditableExportSettings: DEFAULT_EXPORT_SETTINGS,
-    mediaOverviewWidthPercent: 30
+    lastEditableExportSettings: DEFAULT_EXPORT_SETTINGS
   });
   useDownloadStore.setState({
     stage: 'idle',
@@ -187,6 +184,15 @@ beforeEach(() => {
 });
 
 describe('useHistoryStore requeue', () => {
+  it('loads each stable record once with incremental offsets', async () => {
+    const mock = installHistoryMock(createEntries(1000));
+    await useHistoryStore.getState().load();
+    for (let index = 1; index < 100; index++) await useHistoryStore.getState().loadMore();
+    expect(mock.getMock.mock.calls.map(([page]) => [page.offset, page.limit])).toEqual(
+      Array.from({ length: 100 }, (_, index) => [index * 10, 10])
+    );
+    expect(new Set(useHistoryStore.getState().entries.map((entry) => entry.id)).size).toBe(1000);
+  });
   it('treats a skipped duplicate as a quiet cancellation and returns false to the caller', async () => {
     installHistoryMock(createEntries(1));
     useHistoryStore.setState({ error: 'old error' });
@@ -269,9 +275,56 @@ describe('useHistoryStore paging', () => {
     useHistoryStore.getState().markOpened();
     await useHistoryStore.getState().loadMore();
 
-    expect(historyMock.getMock).toHaveBeenLastCalledWith({ offset: 0, limit: 20 });
+    expect(historyMock.getMock).toHaveBeenLastCalledWith({ offset: 10, limit: 10 });
     expect(useHistoryStore.getState().entries).toHaveLength(20);
     expect(useHistoryStore.getState().loadedCount).toBe(20);
+  });
+
+  it('retains a save acknowledged while an additional page is in flight', async () => {
+    const entries = createEntries(12);
+    entries[0].status = 'fetched';
+    const mock = installHistoryMock(entries);
+    const store = useHistoryStore.getState();
+    await store.load();
+    const next = Promise.withResolvers<IpcResult<HistoryListResult>>();
+    mock.getMock.mockReturnValueOnce(next.promise);
+    const page = store.loadMore();
+    const settings = { ...DEFAULT_EXPORT_SETTINGS, outputFormat: 'mp3' as const };
+    await store.updateExportSettings(entries[0].id, settings);
+    next.resolve(ok({ entries: entries.slice(10), totalCount: entries.length }));
+    await page;
+    expect(useHistoryStore.getState().entries[0].exportSettings).toEqual(settings);
+    expect(useHistoryStore.getState().loadedCount).toBe(entries.length);
+    expect(mock.getMock).toHaveBeenLastCalledWith({ offset: 10, limit: 2 });
+  });
+
+  it('does not requeue or download after an in-flight edit is rejected', async () => {
+    const entry = { ...historyEntry('edited', 0), status: 'fetched' as const };
+    const mock = installHistoryMock([entry]);
+    const store = useHistoryStore.getState();
+    await store.load();
+    mock.updateExportSettingsMock.mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Edit rejected.' }
+    });
+    const edit = store.updateExportSettings(entry.id, {
+      ...entry.exportSettings,
+      outputFormat: 'mp3'
+    });
+    const requeue = store.requeue(entry.id);
+    const download = store.startDownload(entry.id);
+    await edit;
+    expect(await requeue).toBe(false);
+    expect(await download).toBe(false);
+    expect(window.cosmo.history.requeue).not.toHaveBeenCalled();
+    expect(window.cosmo.history.startDownload).not.toHaveBeenCalled();
+    expect(mock.getMock).toHaveBeenLastCalledWith({
+      offset: 0,
+      limit: 0,
+      includeEntryId: entry.id
+    });
+    expect(useHistoryStore.getState().entries[0].exportSettings).toEqual(entry.exportSettings);
+    expect(useHistoryStore.getState().error).toBe('Edit rejected.');
   });
 
   it('keeps only the latest 10 entries on live updates before History is first opened', async () => {
@@ -367,7 +420,7 @@ describe('useHistoryStore paging', () => {
     expect(useHistoryStore.getState().entries[0]?.exportSettings.outputFormat).toBe('mkv');
   });
 
-  it('flushes debounced history export settings before starting a direct history download', async () => {
+  it('flushes in-flight history export settings before starting a direct history download', async () => {
     const initialEntry = {
       ...historyEntry('direct-download-item', 0),
       status: 'fetched' as const
@@ -393,7 +446,7 @@ describe('useHistoryStore paging', () => {
       outputFormat: 'webm'
     };
 
-    useHistoryStore.getState().updateExportSettingsDebounced(initialEntry.id, nextSettings);
+    void useHistoryStore.getState().updateExportSettings(initialEntry.id, nextSettings);
     await useHistoryStore.getState().startDownload(initialEntry.id);
 
     expect(historyMock.updateExportSettingsMock).toHaveBeenCalledWith({

@@ -10,12 +10,12 @@ function launchCommand(): string[] {
     return [image && isAbsolute(image) ? image : process.execPath];
   }
 
-  // The development app directory is out-v2. Recreate its Vite environment at login.
+  // Keep the existing development login item name and path across upgrades.
   const node = process.env.COSMO_DEV_NODE ?? process.env.npm_node_execpath;
   if (!node || !isAbsolute(node)) {
-    throw new Error('Start Cosmo with npm run dev:v2 before enabling launch at startup.');
+    throw new Error('Start Cosmo with npm run dev before enabling launch at startup.');
   }
-  return [node, resolve(app.getAppPath(), '..', 'scripts', 'dev-v2.mjs')];
+  return [node, resolve(app.getAppPath(), 'scripts', 'dev-v2.mjs')];
 }
 
 function desktopArgument(value: string): string {

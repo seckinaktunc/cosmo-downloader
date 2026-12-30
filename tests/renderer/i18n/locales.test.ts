@@ -1,12 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { icons as flags } from '@iconify-json/flag';
+import { describe, expect, it, vi } from 'vitest';
+import { changeInterfaceLanguage } from '@renderer/i18n';
+import { countryFlags } from '@renderer/lib/country-flags';
 import { SUPPORTED_LOCALES } from '@renderer/i18n';
-import type { IconName } from '@renderer/components/miscellaneous/Icon';
 import enUS from '@renderer/i18n/en_US.json';
 import trTR from '@renderer/i18n/tr_TR.json';
 import zhCN from '@renderer/i18n/zh_CN.json';
 
-const localeIconNames = SUPPORTED_LOCALES.map((locale) => locale.icon) satisfies IconName[];
+const localeIconNames = SUPPORTED_LOCALES.map((locale) => locale.flag);
 
 type LocaleNode = string | { [key: string]: LocaleNode };
 
@@ -37,6 +37,22 @@ function placeholders(value: string): string[] {
 }
 
 describe('i18n locale resources', () => {
+  it('keeps the document language synchronized with supported languages and fallback', async () => {
+    vi.stubGlobal('document', { documentElement: { lang: '' } });
+    try {
+      for (const [locale, expected] of [
+        ['tr_TR', 'tr-TR'],
+        ['zh_CN', 'zh-CN'],
+        ['unknown', 'en-US']
+      ]) {
+        await changeInterfaceLanguage(locale);
+        expect(document.documentElement.lang).toBe(expected);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps Turkish and Simplified Chinese keys aligned with English', () => {
     const englishKeys = flattenKeys(enUS).sort();
 
@@ -55,12 +71,11 @@ describe('i18n locale resources', () => {
     }
   });
 
-  it('uses installed rectangular flag icons for supported locales', () => {
-    expect(localeIconNames).toEqual(['flag:us-4x3', 'flag:tr-4x3', 'flag:cn-4x3']);
+  it('uses bundled square flag icons for supported locales', () => {
+    expect(localeIconNames).toEqual(['us', 'tr', 'cn']);
 
     for (const iconName of localeIconNames) {
-      const iconId = iconName.replace('flag:', '');
-      expect(flags.icons[iconId]).toBeDefined();
+      expect(countryFlags[iconName].body).toBeDefined();
     }
   });
 });

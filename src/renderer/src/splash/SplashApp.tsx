@@ -1,5 +1,6 @@
-import Icon from '@renderer/components/miscellaneous/Icon';
-import Button from '@renderer/components/ui/Button';
+import AppIcon from '@renderer/components/ui/AppIcon';
+import { IconLoader2 } from '@tabler/icons-react';
+import { SplashButton } from './SplashButton';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SplashEvent, UpdateState } from '../../../shared/types';
@@ -89,7 +90,7 @@ export function SplashApp(): React.JSX.Element {
     <div className="drag-region flex h-screen w-screen flex-col items-center justify-center gap-4 bg-linear-to-b from-gray-950 to-gray-900 p-8 text-white select-none">
       <div className="flex flex-col w-full gap-6">
         <div className="relative flex items-center justify-center">
-          <Icon name="appIcon" size={80} />
+          <AppIcon className="shrink-0" style={{ width: '5rem', height: '5rem' }} />
           <div className="absolute size-16 animate-pulse rounded-full bg-white blur-[3rem]" />
         </div>
         <div className="flex flex-col items-center w-full gap-2">
@@ -108,31 +109,27 @@ export function SplashApp(): React.JSX.Element {
           {progressLabel ? (
             <span className="text-xs text-white/50">{progressLabel}</span>
           ) : (
-            <Icon name="spinner" size={16} className="opacity-50" />
+            <IconLoader2
+              stroke={2}
+              className="shrink-0 animate-spin opacity-50"
+              style={{ width: '1rem', height: '1rem' }}
+            />
           )}
         </div>
       </div>
       <div className="flex gap-2">
-        <Button
-          variant="secondary"
+        <SplashButton
           icon="logs"
           label={t('updates.splash.viewChangelog')}
           onClick={handleViewChangelog}
           disabled={!version}
-          className=" no-drag"
-          rounded
-          ripple
         />
         {showContinueLink && autoCloseSeconds == null && (
-          <Button
-            variant="secondary"
+          <SplashButton
             icon="chevronsRight"
             iconPosition="end"
             label={t('updates.splash.continueLink')}
             onClick={handleContinue}
-            className=" no-drag"
-            rounded
-            ripple
           />
         )}
       </div>

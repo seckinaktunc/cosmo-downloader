@@ -1,55 +1,69 @@
-import { EventEmitter } from 'events';
+import { EventEmitter } from 'node:events';
+import type { BrowserWindow } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attachSmokeTestHandlers } from '../../src/main/smokeTest';
+import { attachSmokeTestHandlers, prepareSmokeProfile } from '../../src/main/smokeTest';
 
-function createSmokeTestWindow(): {
-  mainWindow: EventEmitter & { webContents: EventEmitter };
+function harness(): {
+  exit: ReturnType<typeof vi.fn>;
+  ipc: EventEmitter;
   webContents: EventEmitter;
+  verify: ReturnType<typeof vi.fn>;
 } {
-  const webContents = new EventEmitter() as EventEmitter & {
-    on: EventEmitter['on'];
-    once: EventEmitter['once'];
-  };
-  const mainWindow = new EventEmitter() as EventEmitter & {
-    on: EventEmitter['on'];
-    webContents: typeof webContents;
-  };
-
-  mainWindow.webContents = webContents;
-  return { mainWindow, webContents };
+  const exit = vi.fn();
+  const ipc = new EventEmitter();
+  const webContents = Object.assign(new EventEmitter(), { ipc });
+  const mainWindow = Object.assign(new EventEmitter(), { webContents });
+  const verify = vi.fn().mockResolvedValue(undefined);
+  attachSmokeTestHandlers({ exit }, mainWindow as unknown as BrowserWindow, verify);
+  return { exit, ipc, webContents, verify };
 }
 
-describe('attachSmokeTestHandlers', () => {
+describe('packaged readiness proof', () => {
   afterEach(() => {
-    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
-  it('exits successfully after did-finish-load', () => {
-    vi.useFakeTimers();
-    const exit = vi.fn();
-    const { mainWindow, webContents } = createSmokeTestWindow();
+  it('does not open an ordinary profile in smoke mode', () => {
+    vi.stubEnv('COSMO_SMOKE_PROFILE', undefined);
+    expect(() => prepareSmokeProfile({} as never)).toThrow(/disposable profile/);
+  });
 
-    attachSmokeTestHandlers({ exit }, mainWindow, 250);
+  it('requires a real isolation signal then checks the mounted application', async () => {
+    const { exit, ipc, webContents, verify } = harness();
+    ipc.emit('cosmo:smoke-sandbox', {}, true, true);
     webContents.emit('did-finish-load');
-    vi.advanceTimersByTime(249);
-
     expect(exit).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(1);
-    expect(exit).toHaveBeenCalledWith(0);
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+    expect(verify).toHaveBeenCalledOnce();
   });
 
-  it('fails the smoke test when the renderer load fails', () => {
-    const exit = vi.fn();
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { mainWindow, webContents } = createSmokeTestWindow();
-
-    attachSmokeTestHandlers({ exit }, mainWindow, 250);
-    webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED');
-
+  it.each([
+    [false, true],
+    [true, false]
+  ])('rejects sandbox %s and isolation %s before running checks', (sandbox, isolated) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { exit, ipc, webContents, verify } = harness();
+    ipc.emit('cosmo:smoke-sandbox', {}, sandbox, isolated);
+    webContents.emit('did-finish-load');
     expect(exit).toHaveBeenCalledWith(1);
-    expect(errorSpy).toHaveBeenCalledWith('[smoke-test] renderer failed to load (-3): ERR_ABORTED');
+    expect(verify).not.toHaveBeenCalled();
+  });
 
-    errorSpy.mockRestore();
+  it('does not report success on a rendered page with a failed tool check', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { exit, ipc, webContents, verify } = harness();
+    verify.mockRejectedValueOnce(new Error('Broken binary'));
+    ipc.emit('cosmo:smoke-sandbox', {}, true, true);
+    webContents.emit('did-finish-load');
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+  });
+
+  it('stops once when the renderer fails', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { exit, webContents } = harness();
+    webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED');
+    webContents.emit('did-finish-load');
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
   });
 });

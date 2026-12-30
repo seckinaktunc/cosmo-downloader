@@ -1,3 +1,4 @@
+import { useDownloadStore } from './downloadStore';
 import { create } from 'zustand';
 import type {
   AppSettings,
@@ -38,13 +39,12 @@ type QueueState = {
   skipActive: (itemId?: string) => Promise<void>;
   remove: (itemId: string) => Promise<void>;
   removeMany: (itemIds: string[]) => Promise<void>;
-  retry: (itemId: string) => Promise<void>;
+  retry: (itemId: string) => Promise<boolean>;
   reorder: (itemId: string, direction: 'up' | 'down') => Promise<void>;
   move: (itemId: string, targetIndex: number) => Promise<void>;
   moveMany: (itemIds: string[], targetIndex: number) => Promise<void>;
   updateExportSettings: (itemId: string, exportSettings: ExportSettings) => Promise<void>;
-  updateExportSettingsDebounced: (itemId: string, exportSettings: ExportSettings) => void;
-  flushExportSettingsSaves: () => Promise<void>;
+  flushExportSettingsSaves: () => Promise<boolean>;
   clear: () => Promise<void>;
 };
 
@@ -63,7 +63,12 @@ function applySnapshot(
     );
 
     return {
-      items: snapshot.items,
+      items: snapshot.items.map((item) => {
+        const current = edits.current(item.id);
+        return current && item.status !== 'active'
+          ? { ...item, exportSettings: current, requestedOutputPath: current.savePath }
+          : item;
+      }),
       activeItemId: snapshot.activeItemId,
       paused: snapshot.paused,
       run: snapshot.run,
@@ -98,7 +103,7 @@ function applyProgressEvent(
   });
 }
 
-function optimisticallyApplyExportSettings(
+function applyExportSettings(
   set: (state: Partial<QueueState> | ((state: QueueState) => Partial<QueueState>)) => void,
   itemId: string,
   exportSettings: ExportSettings
@@ -112,20 +117,17 @@ function optimisticallyApplyExportSettings(
   }));
 }
 
-async function saveExportSettings(
-  set: (state: Partial<QueueState> | ((state: QueueState) => Partial<QueueState>)) => void,
-  itemId: string,
-  exportSettings: ExportSettings
-): Promise<void> {
-  const result = await window.cosmo.queue.updateExportSettings({ itemId, exportSettings });
-  if (result.ok) applySnapshot(set, result.data);
-  else set({ error: result.error.message });
-}
-
-const queueExportSettingsSaveBuffer = createExportSettingsSaveBuffer<QueueState, string>({
-  applyOptimistic: optimisticallyApplyExportSettings,
-  persist: saveExportSettings
-});
+const edits = createExportSettingsSaveBuffer(
+  (itemId, exportSettings) => window.cosmo.queue.updateExportSettings({ itemId, exportSettings }),
+  async (id, message, isCurrent, previous) => {
+    const result = await window.cosmo.queue.get().catch(() => null);
+    if (!isCurrent()) return;
+    const saved = result?.ok ? result.data.items.find((item) => item.id === id) : undefined;
+    const settings = saved?.exportSettings ?? previous;
+    if (settings) applyExportSettings(useQueueStore.setState, id, settings);
+    useQueueStore.setState({ error: message });
+  }
+);
 
 export const useQueueStore = create<QueueState>((set, get) => ({
   items: [],
@@ -148,7 +150,10 @@ export const useQueueStore = create<QueueState>((set, get) => ({
     }
 
     window.cosmo.queue.onSnapshot((snapshot) => applySnapshot(set, snapshot));
-    window.cosmo.queue.onProgress((event) => applyProgressEvent(set, event));
+    window.cosmo.queue.onProgress((event) => {
+      if (event.progress) useDownloadStore.getState().observeQueueProgress(event.progress);
+      applyProgressEvent(set, event);
+    });
     set({ isSubscribed: true });
   },
 
@@ -176,6 +181,7 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   },
 
   start: async () => {
+    if (!(await edits.flush())) return;
     const result = await window.cosmo.queue.start();
     if (result.ok) applySnapshot(set, result.data);
     else set({ error: result.error.message });
@@ -188,6 +194,7 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   },
 
   resume: async () => {
+    if (!(await edits.flush())) return;
     const result = await window.cosmo.queue.resume();
     if (result.ok) applySnapshot(set, result.data);
     else set({ error: result.error.message });
@@ -220,9 +227,11 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   },
 
   retry: async (itemId) => {
+    if (!(await edits.flush())) return false;
     const result = await window.cosmo.queue.retry({ itemId });
     if (result.ok) applySnapshot(set, result.data);
     else set({ error: result.error.message });
+    return result.ok;
   },
 
   reorder: async (itemId, direction) => {
@@ -244,14 +253,13 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   },
 
   updateExportSettings: async (itemId, exportSettings) => {
-    await queueExportSettingsSaveBuffer.save(set, itemId, exportSettings);
+    const previous = get().items.find((item) => item.id === itemId)?.exportSettings;
+    const save = edits.save(itemId, exportSettings, previous);
+    applyExportSettings(set, itemId, exportSettings);
+    await save;
   },
 
-  updateExportSettingsDebounced: (itemId, exportSettings) => {
-    queueExportSettingsSaveBuffer.saveDebounced(set, itemId, exportSettings);
-  },
-
-  flushExportSettingsSaves: async () => queueExportSettingsSaveBuffer.flush(set),
+  flushExportSettingsSaves: edits.flush,
 
   clear: async () => {
     const result = await window.cosmo.queue.clear();

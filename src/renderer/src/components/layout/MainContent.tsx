@@ -1,93 +1,116 @@
-import { useCallback, useEffect, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
+import { ExportSettings } from '@renderer/components/tabs/ExportSettings';
+import { Logs } from '@renderer/components/tabs/Logs';
+import { Preferences } from '@renderer/components/tabs/Preferences';
+import { Icon, type IconName } from '@renderer/components/ui/Icon';
 import {
-  MEDIA_OVERVIEW_MAX_WIDTH,
-  MEDIA_OVERVIEW_MIN_WIDTH,
-  useUiStore
-} from '../../stores/uiStore';
-import { ExportSettingsPanel } from '../features/ExportSettingsPanel';
-import { MediaOverview } from '../features/MediaOverview';
-import { PreferencesPanel } from '../features/PreferencesPanel';
-import { ResizeHandle } from '../ui/ResizeHandle';
-import ContentTab, { ContentTabItem } from '../features/ContentTab';
-import { LogsPanel } from '../features/LogsPanel';
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup
+} from '@renderer/components/ui/Resizable';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@renderer/components/ui/Tabs';
+import { useTranslation } from 'react-i18next';
+import { useUiStore, type Content } from '@renderer/stores/uiStore';
+import { ExportPresetMenu } from './ExportPresetMenu';
+import { MediaSidebar } from './MediaSidebar';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip';
 
-export function MainContent(): React.JSX.Element {
+const exportTooltipDelay = 250;
+
+const tabs: MainContentTabItem[] = [
+  {
+    id: 'exportSettings',
+    icon: 'adjustments',
+    keepMounted: true,
+    content: (
+      <TooltipProvider delayDuration={exportTooltipDelay} skipDelayDuration={0}>
+        <div className="h-full overflow-y-auto [scrollbar-width:none]">
+          <ExportSettings />
+        </div>
+      </TooltipProvider>
+    )
+  },
+  { id: 'preferences', icon: 'settings', content: <Preferences /> },
+  { id: 'logs', icon: 'logs', content: <Logs /> }
+];
+
+type MainContentTabItem = {
+  id: NonNullable<Content>;
+  icon: IconName;
+  content: React.ReactNode;
+  keepMounted?: boolean;
+};
+
+export default function MainContent(): React.JSX.Element {
   const { t } = useTranslation();
-  const containerRef = useRef<HTMLElement | null>(null);
-  const latestMinHeightRef = useRef(827);
-  const mediaOverviewWidthPercent = useUiStore((state) => state.mediaOverviewWidthPercent);
-  const setMediaOverviewWidthPercent = useUiStore((state) => state.setMediaOverviewWidthPercent);
-
-  const updateMinimumWindowHeight = useCallback(
-    ({
-      contentHeight,
-      viewportHeight
-    }: {
-      contentHeight: number;
-      viewportHeight: number;
-    }): void => {
-      if (viewportHeight <= 0 || contentHeight <= 0) {
-        return;
-      }
-
-      const chromeDelta = window.innerHeight - viewportHeight;
-      const nextMinHeight = Math.round(chromeDelta + contentHeight);
-      if (!Number.isFinite(nextMinHeight) || nextMinHeight <= 0) {
-        return;
-      }
-
-      if (latestMinHeightRef.current === nextMinHeight) {
-        return;
-      }
-
-      latestMinHeightRef.current = nextMinHeight;
-      void window.cosmo.window.setMinimumHeight(nextMinHeight);
-    },
-    []
-  );
-
-  useEffect(() => {
-    void window.cosmo.window.setMinimumHeight(latestMinHeightRef.current);
-  }, []);
-
-  const tabs: ContentTabItem[] = [
-    {
-      id: 'exportSettings',
-      title: t('exportSettings.title'),
-      icon: 'adjustments',
-      keepMounted: true,
-      content: <ExportSettingsPanel onMetricsChange={updateMinimumWindowHeight} />
-    },
-    {
-      id: 'preferences',
-      title: t('preferences.title'),
-      icon: 'settings',
-      content: <PreferencesPanel />
-    },
-    { id: 'logs', icon: 'logs', content: <LogsPanel /> }
-  ];
+  const activeTab = useUiStore((state) => state.activeContent) ?? 'exportSettings';
+  const setActiveTab = useUiStore((state) => state.setActiveContent);
 
   return (
-    <main
-      ref={containerRef}
-      className="grid min-h-0 px-2"
-      style={{
-        gridTemplateColumns: `${mediaOverviewWidthPercent}% 0.5rem minmax(0, 1fr)`
-      }}
-    >
-      <aside className="min-h-0 min-w-0 overflow-hidden rounded-lg bg-linear-to-b from-gray-950 to-gray-900 border border-white/10">
-        <MediaOverview />
-      </aside>
-      <ResizeHandle
-        value={mediaOverviewWidthPercent}
-        min={MEDIA_OVERVIEW_MIN_WIDTH}
-        max={MEDIA_OVERVIEW_MAX_WIDTH}
-        onChange={setMediaOverviewWidthPercent}
-        containerRef={containerRef}
-        label={t('layout.resizeMediaOverview')}
-      />
-      <ContentTab tabs={tabs} />
+    <main className="px-2 h-full">
+      <ResizablePanelGroup orientation="horizontal">
+        <ResizablePanel defaultSize="30%" minSize="25%">
+          <MediaSidebar />
+        </ResizablePanel>
+        <ResizableHandle className="my-2 mx-0.5" />
+        <ResizablePanel defaultSize="70%" minSize="50%">
+          <Tabs
+            value={activeTab}
+            onValueChange={(value) => {
+              if (value === 'exportSettings' || value === 'preferences' || value === 'logs')
+                setActiveTab(value);
+            }}
+            className="size-full gap-0 bg-background/50 rounded-lg border overflow-hidden"
+          >
+            <TabsList className="grid shrink-0 grid-cols-[1fr_1fr_auto]">
+              {tabs.map((tab) => {
+                const title = t(`${tab.id}.title`);
+                const trigger = (
+                  <TabsTrigger
+                    key={tab.id}
+                    value={tab.id}
+                    aria-label={title}
+                    className={tab.id === 'exportSettings' ? 'w-full' : undefined}
+                  >
+                    <Icon name={tab.icon} />
+                    {tab.id !== 'logs' && <span>{title}</span>}
+                  </TabsTrigger>
+                );
+
+                if (tab.id === 'logs') {
+                  return (
+                    <Tooltip key={tab.id}>
+                      <TooltipTrigger asChild>
+                        <span className="inline-flex h-full">{trigger}</span>
+                      </TooltipTrigger>
+                      <TooltipContent>{title}</TooltipContent>
+                    </Tooltip>
+                  );
+                }
+                if (tab.id !== 'exportSettings') return trigger;
+
+                return (
+                  <div key={tab.id} className="relative h-full min-w-0">
+                    {trigger}
+                    <TooltipProvider delayDuration={exportTooltipDelay} skipDelayDuration={0}>
+                      <ExportPresetMenu />
+                    </TooltipProvider>
+                  </div>
+                );
+              })}
+            </TabsList>
+            {tabs.map((tab) => (
+              <TabsContent
+                key={tab.id}
+                value={tab.id}
+                forceMount={tab.keepMounted ? true : undefined}
+                className="min-h-0 min-w-0 overflow-hidden data-[state=inactive]:hidden"
+              >
+                {tab.content}
+              </TabsContent>
+            ))}
+          </Tabs>
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </main>
   );
 }

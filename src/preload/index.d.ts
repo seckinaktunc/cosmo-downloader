@@ -1,9 +1,9 @@
-import type { CosmoApi } from './index'
+import type { CosmoApi } from './index';
 
 declare global {
   interface Window {
-    cosmo: CosmoApi
+    cosmo: CosmoApi;
   }
 }
 
-export {}
+export {};

@@ -302,7 +302,7 @@ export type MediaLogSource = {
 
 export type DownloadLogReadRequest = DownloadLogRequest & {
   maxBytes?: number;
-  /** Exclusive byte cursor. null starts at the newest row. Omit for the V1 byte tail. */
+  /** Exclusive byte cursor. null starts at the newest row. Omit for a bounded byte tail. */
   before?: number | null;
 };
 

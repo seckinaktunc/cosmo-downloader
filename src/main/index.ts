@@ -1,21 +1,18 @@
-import {
-  app,
-  shell,
-  BrowserWindow,
-  nativeTheme,
-  type BrowserWindowConstructorOptions
-} from 'electron';
+import { app, BrowserWindow, nativeTheme, type BrowserWindowConstructorOptions } from 'electron';
 import { join, resolve } from 'path';
+import { pathToFileURL } from 'node:url';
 import { release } from 'node:os';
 import { electronApp, optimizer, is } from '@electron-toolkit/utils';
 import { IPC_CHANNELS } from '../shared/ipc';
 import { APP_ICON, APP_ID, APP_NAME } from './appIdentity';
 import { registerIpcHandlers } from './ipc/registerIpc';
+import { registerRenderer } from './ipc/rendererAccess';
+import { stopIpc } from './ipc/guardedIpc';
 import {
   readStartupAlwaysOnTop,
   readStartupHardwareAcceleration
 } from './services/settingsService';
-import { attachSmokeTestHandlers } from './smokeTest';
+import { attachSmokeTestHandlers, prepareSmokeProfile } from './smokeTest';
 import { createSplashWindow, isSplashEligible, sendSplashEvent } from './windows/splashWindow';
 import { runLaunchUpdateCheck } from './services/launchUpdateOrchestrator';
 import { setActiveSplashController } from './services/splashController';
@@ -25,11 +22,23 @@ import type { SettingsService } from './services/settingsService';
 import type { UpdateService } from './services/updateService';
 
 const isSmokeTest = process.env.COSMO_SMOKE_TEST === '1';
-const isV2Development = is.dev && process.env.COSMO_UI === 'v2';
 
 app.setName(APP_NAME);
 
-if (isV2Development) {
+// AppImage launchers may inject --no-sandbox on hosts without user
+// namespaces. Never load the application in that weaker mode.
+if (process.platform === 'linux') {
+  if (app.commandLine.hasSwitch('no-sandbox') || process.env.ELECTRON_DISABLE_SANDBOX === '1') {
+    console.error(
+      'Cosmo Downloader requires the Chromium sandbox. Check Linux user namespace permissions.'
+    );
+    app.exit(1);
+  }
+  app.enableSandbox();
+}
+
+if (isSmokeTest) prepareSmokeProfile(app);
+else if (is.dev) {
   // Configure before settings, sessions, and the single-instance lock are read.
   const requestedProfile = app.commandLine.getSwitchValue('user-data-dir');
   const profilePath = requestedProfile
@@ -66,7 +75,7 @@ if (!gotSingleInstanceLock) {
 function getTitleBarOverlay(): Electron.TitleBarOverlay {
   return {
     color: '#00000000',
-    symbolColor: isV2Development && !nativeTheme.shouldUseDarkColors ? '#171717' : '#ffffff',
+    symbolColor: !nativeTheme.shouldUseDarkColors ? '#171717' : '#ffffff',
     height: 64
   };
 }
@@ -92,10 +101,6 @@ function getWindowBackdropOptions(): Pick<
   BrowserWindowConstructorOptions,
   'backgroundColor' | 'backgroundMaterial' | 'vibrancy' | 'visualEffectState'
 > {
-  if (!isV2Development) {
-    return {};
-  }
-
   if (process.platform === 'win32' && Number(release().split('.')[2]) >= 22621) {
     return { backgroundMaterial: 'acrylic' };
   }
@@ -113,7 +118,7 @@ function createWindow(startMinimized = false): BrowserWindow {
     height: 825,
     minWidth: 1180,
     minHeight: 825,
-    title: isV2Development ? `${APP_NAME} V2 Dev` : APP_NAME,
+    title: APP_NAME,
     show: false,
     alwaysOnTop: readStartupAlwaysOnTop(),
     autoHideMenuBar: true,
@@ -122,13 +127,14 @@ function createWindow(startMinimized = false): BrowserWindow {
     ...(process.platform !== 'darwin' ? { icon: APP_ICON } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      ...(isSmokeTest ? { additionalArguments: ['--cosmo-smoke-check'] } : {}),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
     }
   });
 
-  if (isV2Development && process.platform !== 'darwin') {
+  if (process.platform !== 'darwin') {
     const syncWindowColors = (): void => {
       window.setTitleBarOverlay(getTitleBarOverlay());
       const { backgroundColor } = getWindowBackdropOptions();
@@ -138,7 +144,7 @@ function createWindow(startMinimized = false): BrowserWindow {
     window.once('closed', () => nativeTheme.off('updated', syncWindowColors));
   }
 
-  if (isV2Development && process.platform === 'win32') {
+  if (process.platform === 'win32') {
     // Draggable regions receive native caption presses instead of DOM pointer events.
     const WM_NCLBUTTONDOWN = 0x00a1;
     const HTCAPTION = 2;
@@ -158,17 +164,11 @@ function createWindow(startMinimized = false): BrowserWindow {
     });
   }
 
-  window.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url);
-    return { action: 'deny' };
-  });
-
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
-    window.loadURL(isV2Development ? `${rendererUrl}/v2.html` : rendererUrl);
-  } else {
-    window.loadFile(join(__dirname, '../renderer/index.html'));
-  }
+  const rendererUrl =
+    (is.dev && process.env.ELECTRON_RENDERER_URL) ||
+    pathToFileURL(join(__dirname, '../renderer/index.html')).href;
+  registerRenderer(window.webContents, 'main', rendererUrl);
+  void window.loadURL(rendererUrl);
 
   window.on('closed', () => {
     if (mainWindow === window) {
@@ -184,7 +184,7 @@ function maybeNotifyOfUpdate(settingsService: SettingsService): void {
   const currentVersion = app.getVersion();
 
   if (
-    (!isV2Development || settings.desktopNotifications !== false) &&
+    settings.desktopNotifications !== false &&
     shouldNotifyOfUpdate(currentVersion, settings.lastNotifiedAppVersion)
   ) {
     notifyOfUpdate(currentVersion, settings.interfaceLanguage);
@@ -253,11 +253,8 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window);
   });
 
-  const services = registerIpcHandlers({
-    fitWindowToMinimumHeight: isV2Development,
-    enablePreferences: isV2Development,
-    enableHistoryVisibility: isV2Development
-  });
+  app.once('before-quit', stopIpc);
+  const services = registerIpcHandlers();
 
   if (isSplashPreviewEnabled()) {
     splashWindow = createSplashWindow();
@@ -269,11 +266,11 @@ app.whenReady().then(async () => {
   }
 
   await runStartupUpdateFlow(services.settingsService, services.updateService);
-  await services.engine?.ready;
+  await services.engine.ready;
 
   if (BrowserWindow.getAllWindows().length === 0) {
-    mainWindow = createWindow(!!services.desktop && services.settingsService.get().startMinimized);
-    services.desktop?.attach(mainWindow, true);
+    mainWindow = createWindow(services.settingsService.get().startMinimized);
+    services.desktop.attach(mainWindow, true);
     mainWindow.once('ready-to-show', () => {
       maybeNotifyOfUpdate(services.settingsService);
     });
@@ -282,7 +279,7 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createWindow();
-      services.desktop?.attach(mainWindow, false);
+      services.desktop.attach(mainWindow, false);
     } else if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();

@@ -1,4 +1,4 @@
-import type { PlaylistEntry, QueueItem } from './types';
+import type { PlaylistEntry, QueueItem, VideoMetadata } from './types';
 import { isSingleVideoUrl } from './url';
 
 /** Identity shared by the playlist, queue actions and local search badges. */
@@ -26,6 +26,33 @@ export function isQueueDuplicateCandidate(item: QueueItem): boolean {
 }
 
 type PlaylistSelection = { index: number; entry: PlaylistEntry; duplicate: boolean };
+
+// Use the same title, index and filename template fields for the queued
+// download and for checking whether that exact export is already waiting.
+export function playlistEntryMetadata(
+  playlist: VideoMetadata,
+  entry: PlaylistEntry,
+  index: number,
+  requestId: string
+): VideoMetadata {
+  return {
+    requestId,
+    playlistEntry: true,
+    playlistTitle: playlist.title,
+    playlistIndex: index + 1,
+    url: entry.url,
+    platform: playlist.platform,
+    title: entry.title,
+    thumbnail: entry.thumbnail,
+    duration: entry.duration,
+    uploader: entry.uploader,
+    containers: [],
+    videoCodecs: [],
+    audioCodecs: [],
+    fpsOptions: [],
+    formats: []
+  };
+}
 
 /** Count the same entries in the confirmation prompt and in the queue insertion. */
 export function summarizePlaylist(

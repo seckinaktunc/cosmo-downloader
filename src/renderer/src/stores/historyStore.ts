@@ -18,6 +18,7 @@ type LoadVisibleRangeOptions = {
   includeEntryId?: string;
   showInitialLoading?: boolean;
   showLoadMore?: boolean;
+  offset?: number;
 };
 
 type HistoryState = {
@@ -41,8 +42,7 @@ type HistoryState = {
   requeue: (entryId: string) => Promise<boolean>;
   startDownload: (entryId: string) => Promise<boolean>;
   updateExportSettings: (entryId: string, exportSettings: ExportSettings) => Promise<void>;
-  updateExportSettingsDebounced: (entryId: string, exportSettings: ExportSettings) => void;
-  flushExportSettingsSaves: () => Promise<void>;
+  flushExportSettingsSaves: () => Promise<boolean>;
   openOutput: (entryId: string) => Promise<void>;
   openMedia: (entryId: string) => Promise<boolean>;
   openFolder: (entryId: string) => Promise<boolean>;
@@ -61,7 +61,12 @@ function syncActiveExportTarget(entries: DownloadHistoryEntry[]): void {
 
 function applyPage(set: (state: Partial<HistoryState>) => void, page: HistoryListResult): void {
   // Keep a search selection outside the visible page without advancing pagination.
-  const entries = page.selectedEntry ? [...page.entries, page.selectedEntry] : page.entries;
+  const entries = (page.selectedEntry ? [...page.entries, page.selectedEntry] : page.entries).map(
+    (entry) => {
+      const current = edits.current(entry.id);
+      return current ? { ...entry, exportSettings: current } : entry;
+    }
+  );
   set({
     entries,
     totalCount: page.totalCount,
@@ -72,7 +77,7 @@ function applyPage(set: (state: Partial<HistoryState>) => void, page: HistoryLis
   syncActiveExportTarget(entries);
 }
 
-function optimisticallyApplyExportSettings(
+function applyExportSettings(
   set: (state: Partial<HistoryState> | ((state: HistoryState) => Partial<HistoryState>)) => void,
   entryId: string,
   exportSettings: ExportSettings
@@ -84,26 +89,22 @@ function optimisticallyApplyExportSettings(
   }));
 }
 
-async function saveExportSettings(
-  set: (state: Partial<HistoryState> | ((state: HistoryState) => Partial<HistoryState>)) => void,
-  entryId: string,
-  exportSettings: ExportSettings
-): Promise<void> {
-  const result = await window.cosmo.history.updateExportSettings({ entryId, exportSettings });
-  if (result.ok) {
-    set((state) => ({
-      entries: state.entries.map((entry) => (entry.id === entryId ? result.data : entry)),
-      error: undefined
-    }));
-  } else {
-    set({ error: result.error.message });
+const edits = createExportSettingsSaveBuffer(
+  (entryId, exportSettings) =>
+    window.cosmo.history.updateExportSettings({ entryId, exportSettings }),
+  async (id, message, isCurrent, previous) => {
+    // Request only this entry. Reloading the whole page could overwrite edits on
+    // other rows or cancel a loadMore request already in flight.
+    const result = await window.cosmo.history
+      .get({ offset: 0, limit: 0, includeEntryId: id })
+      .catch(() => null);
+    if (!isCurrent()) return;
+    const saved = result?.ok ? result.data.selectedEntry?.exportSettings : undefined;
+    const settings = saved ?? previous;
+    if (settings) applyExportSettings(useHistoryStore.setState, id, settings);
+    useHistoryStore.setState({ error: message });
   }
-}
-
-const historyExportSettingsSaveBuffer = createExportSettingsSaveBuffer<HistoryState, string>({
-  applyOptimistic: optimisticallyApplyExportSettings,
-  persist: saveExportSettings
-});
+);
 
 async function loadVisibleRange(
   set: (state: Partial<HistoryState>) => void,
@@ -123,9 +124,10 @@ async function loadVisibleRange(
     const target = useUiStore.getState().activeExportTarget;
     const includeEntryId =
       options.includeEntryId ?? (target?.type === 'history' ? target.entryId : undefined);
+    const offset = options.offset ?? 0;
     const result = await window.cosmo.history.get({
-      offset: 0,
-      limit: targetCount,
+      offset,
+      limit: targetCount - offset,
       ...(includeEntryId && { includeEntryId })
     });
     if (requestToken !== historyRequestToken) {
@@ -137,7 +139,22 @@ async function loadVisibleRange(
       return null;
     }
 
-    applyPage(set, result.data);
+    if (offset) {
+      // A save can finish while the next page is in flight. Keep the latest
+      // edits on earlier rows, excluding any separately loaded search result.
+      const prefix = useHistoryStore.getState().entries.slice(0, offset);
+      const ids = new Set(prefix.map((entry) => entry.id));
+      const page = result.data;
+      if (page.entries.some((entry) => ids.has(entry.id)) || page.totalCount < targetCount) {
+        return loadVisibleRange(set, { targetCount });
+      }
+      applyPage(set, {
+        ...page,
+        entries: prefix.concat(page.entries),
+        selectedEntry:
+          page.selectedEntry && !ids.has(page.selectedEntry.id) ? page.selectedEntry : undefined
+      });
+    } else applyPage(set, result.data);
     return result.data;
   } finally {
     if (requestToken === historyRequestToken) {
@@ -188,6 +205,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
 
     await loadVisibleRange(set, {
       targetCount: Math.min(state.totalCount, state.loadedCount + HISTORY_PAGE_SIZE),
+      offset: state.loadedCount,
       showLoadMore: true
     });
   },
@@ -249,6 +267,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
   },
 
   requeue: async (entryId) => {
+    if (!(await edits.flush())) return false;
     const result = await window.cosmo.history.requeue({ entryId });
     set({
       error: !result.ok && result.error.code !== 'CANCELLED' ? result.error.message : undefined
@@ -257,21 +276,18 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
   },
 
   startDownload: async (entryId) => {
-    await historyExportSettingsSaveBuffer.flush(set);
+    if (!(await edits.flush())) return false;
     return useDownloadStore.getState().startHistory(entryId);
   },
 
   updateExportSettings: async (entryId, exportSettings) => {
-    await historyExportSettingsSaveBuffer.save(set, entryId, exportSettings);
+    const previous = get().entries.find((entry) => entry.id === entryId)?.exportSettings;
+    const save = edits.save(entryId, exportSettings, previous);
+    applyExportSettings(set, entryId, exportSettings);
+    await save;
   },
 
-  updateExportSettingsDebounced: (entryId, exportSettings) => {
-    historyExportSettingsSaveBuffer.saveDebounced(set, entryId, exportSettings);
-  },
-
-  flushExportSettingsSaves: async () => {
-    await historyExportSettingsSaveBuffer.flush(set);
-  },
+  flushExportSettingsSaves: edits.flush,
 
   openOutput: async (entryId) => {
     const result = await window.cosmo.history.openOutput({ entryId });

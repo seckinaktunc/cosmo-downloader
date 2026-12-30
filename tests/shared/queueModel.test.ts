@@ -1,14 +1,14 @@
-import { describe, expect, it } from 'vitest'
-import type { QueueItemStatus } from '@shared/types'
-import { movePendingItem, movePendingItems, removeManyQueueItems } from '@shared/queueModel'
+import { describe, expect, it } from 'vitest';
+import type { QueueItemStatus } from '@shared/types';
+import { movePendingItem, movePendingItems, removeManyQueueItems } from '@shared/queueModel';
 
 type TestQueueItem = {
-  id: string
-  status: QueueItemStatus
-}
+  id: string;
+  status: QueueItemStatus;
+};
 
 function item(id: string, status: QueueItemStatus): TestQueueItem {
-  return { id, status }
+  return { id, status };
 }
 
 describe('queueModel', () => {
@@ -19,7 +19,7 @@ describe('queueModel', () => {
       item('done', 'completed'),
       item('two', 'pending'),
       item('three', 'pending')
-    ]
+    ];
 
     expect(movePendingItem(items, 'three', 1)?.map((entry) => entry.id)).toEqual([
       'active',
@@ -27,14 +27,14 @@ describe('queueModel', () => {
       'done',
       'one',
       'two'
-    ])
-  })
+    ]);
+  });
 
   it('rejects moving non-pending items', () => {
     expect(
       movePendingItem([item('active', 'active'), item('one', 'pending')], 'active', 1)
-    ).toBeNull()
-  })
+    ).toBeNull();
+  });
 
   it('rejects target indexes outside pending slots', () => {
     expect(
@@ -43,8 +43,8 @@ describe('queueModel', () => {
         'one',
         1
       )
-    ).toBeNull()
-  })
+    ).toBeNull();
+  });
 
   it('moves selected pending items as a group while preserving fixed non-pending slots', () => {
     const items = [
@@ -54,7 +54,7 @@ describe('queueModel', () => {
       item('two', 'pending'),
       item('three', 'pending'),
       item('four', 'pending')
-    ]
+    ];
 
     expect(movePendingItems(items, ['two', 'three'], 5)?.map((entry) => entry.id)).toEqual([
       'active',
@@ -63,8 +63,8 @@ describe('queueModel', () => {
       'four',
       'two',
       'three'
-    ])
-  })
+    ]);
+  });
 
   it('rejects grouped moves that include non-pending items', () => {
     expect(
@@ -73,12 +73,12 @@ describe('queueModel', () => {
         ['one', 'done'],
         2
       )
-    ).toBeNull()
-  })
+    ).toBeNull();
+  });
 
   it('rejects grouped moves with no pending item ids', () => {
-    expect(movePendingItems([item('one', 'pending'), item('two', 'pending')], [], 1)).toBeNull()
-  })
+    expect(movePendingItems([item('one', 'pending'), item('two', 'pending')], [], 1)).toBeNull();
+  });
 
   it('removes many selected items while preserving active items', () => {
     const items = [
@@ -86,10 +86,10 @@ describe('queueModel', () => {
       item('one', 'pending'),
       item('done', 'completed'),
       item('failed', 'failed')
-    ]
+    ];
 
     expect(
       removeManyQueueItems(items, ['active', 'one', 'failed']).map((entry) => entry.id)
-    ).toEqual(['active', 'done'])
-  })
-})
+    ).toEqual(['active', 'done']);
+  });
+});

@@ -18,6 +18,7 @@ type SettingsState = {
   restartRequired: boolean;
   initialHardwareAcceleration: boolean | null;
   cacheSummary: VideoCacheSummary | null;
+  cacheRevision: number;
   isLoading: boolean;
   error?: string;
   load: () => Promise<void>;
@@ -40,6 +41,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   restartRequired: false,
   initialHardwareAcceleration: null,
   cacheSummary: null,
+  cacheRevision: 0,
   isLoading: false,
 
   load: async () => {
@@ -104,33 +106,31 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       await changeInterfaceLanguage(result.data.interfaceLanguage);
     }
 
-    let cacheSummary = get().cacheSummary;
-    if (update.cacheLimitMb != null) {
-      const cacheSummaryResult = await window.cosmo.video.getCacheSummary();
-      if (cacheSummaryResult.ok) {
-        cacheSummary = cacheSummaryResult.data;
-      } else {
-        set({ error: cacheSummaryResult.error.message });
-      }
-    }
-
     set({
       settings: result.data,
-      cacheSummary,
       restartRequired:
         initialHardwareAcceleration != null &&
         result.data.hardwareAcceleration !== initialHardwareAcceleration
     });
+    if (update.cacheLimitMb != null) await get().refreshCacheSummary();
   },
 
   refreshCacheSummary: async () => {
+    const revision = get().cacheRevision;
     const result = await window.cosmo.video.getCacheSummary();
+    if (revision !== get().cacheRevision) return;
     if (!result.ok) {
       set({ error: result.error.message });
       return;
     }
 
-    set({ cacheSummary: result.data });
+    const previous = get().cacheSummary;
+    if (
+      previous?.sizeBytes !== result.data.sizeBytes ||
+      previous.hasClearableEntries !== result.data.hasClearableEntries
+    ) {
+      set({ cacheSummary: result.data });
+    }
   },
 
   clearCache: async () => {
@@ -141,7 +141,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       return;
     }
 
-    set({ cacheSummary: result.data });
+    set((state) => ({
+      cacheSummary: result.data,
+      cacheRevision: state.cacheRevision + 1
+    }));
   },
 
   chooseOutputPath: async ({ title, outputFormat, currentPath, directoryOnly }) => {

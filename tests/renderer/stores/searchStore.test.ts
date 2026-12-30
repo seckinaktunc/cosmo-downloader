@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useSearchStore } from '@renderer/v2/searchStore';
+import { useSearchStore } from '@renderer/stores/searchStore';
 import { DEFAULT_SEARCH_SETTINGS, type LocalSearchResults, type SearchPage } from '@shared/search';
 import type { IpcResult } from '@shared/types';
 import type { CosmoApi } from '../../../src/preload';
@@ -50,7 +50,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('V2 search', () => {
+describe('search', () => {
   it('keeps the globe until a platform is chosen, including an explicit YouTube choice', async () => {
     await state().load();
     state().toggle('includeQueue');

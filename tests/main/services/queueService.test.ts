@@ -192,6 +192,37 @@ describe('QueueService download preferences', () => {
     };
   }
 
+  it('uses the latest edit when a worker is handed the next pending item', async () => {
+    const { queue, download, finish, add } = parallelQueue({ simultaneousDownloads: 1 });
+    await add('first');
+    await add('second');
+    const [first, second] = queue.getSnapshot().items;
+    queue.start(sender);
+    queue.updateExportSettings({
+      itemId: second.id,
+      exportSettings: { ...DEFAULT_EXPORT_SETTINGS, outputFormat: 'mp3' }
+    });
+    finish(first.id);
+    await vi.waitFor(() =>
+      expect(download.start.mock.calls[1]?.[1].exportSettings.outputFormat).toBe('mp3')
+    );
+    await queue.stopAndWait();
+  });
+  it('rechecks cookie consent at dispatch and flushes a paused queue after cancellation', async () => {
+    const { queue, download, path } = parallelQueue({ cookiesBrowser: 'none' });
+    await queue.add({
+      metadata: metadata('revoked'),
+      exportSettings: DEFAULT_EXPORT_SETTINGS,
+      settings: { ...settings, cookiesBrowser: 'firefox' }
+    });
+    queue.start(sender);
+    expect(download.start.mock.calls[0][1].settings.cookiesBrowser).toBe('none');
+    await queue.stopAndWait();
+    await queue.dispose();
+    expect(download.cancel).toHaveBeenCalledOnce();
+    expect(queue.hasActiveItem()).toBe(false);
+    expect(JSON.parse(readFileSync(path, 'utf8'))[0].status).toBe('paused');
+  });
   it.each(['finish', 'fail', 'skip'])(
     'keeps the button busy between transfers after %s and releases it at the end',
     async (outcome) => {
@@ -215,7 +246,7 @@ describe('QueueService download preferences', () => {
   );
 
   it.each(['pause', 'remove', 'closed'])(
-    'publishes idle when a handoff is interrupted by %s',
+    'reaches a consistent idle state after %s during handoff',
     async (action) => {
       const { queue, add, finish, history } = parallelQueue({ simultaneousDownloads: 1 });
       await add('first');
@@ -231,6 +262,11 @@ describe('QueueService download preferences', () => {
         return undefined;
       });
       finish(first.id);
+      if (action === 'closed') {
+        await vi.waitFor(() => expect(queue.getSnapshot().activeItemId).toBe(second.id));
+        expect(snapshots.at(-1)?.activeItemId).toBe(second.id);
+        finish(second.id);
+      }
       await vi.waitFor(() => expect(queue.hasActiveItem()).toBe(false));
       expect(snapshots.at(-1)).toEqual(queue.getSnapshot());
       expect(snapshots.at(-1)?.activeItemId).toBeUndefined();

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { tokenizeDescriptionLine } from '@renderer/lib/descriptionFormatter'
+import { describe, expect, it } from 'vitest';
+import { tokenizeDescriptionLine } from '@renderer/lib/descriptionFormatter';
 
 describe('description formatter', () => {
   it('tokenizes http and www links', () => {
@@ -9,8 +9,8 @@ describe('description formatter', () => {
       { type: 'text', value: ' and ' },
       { type: 'link', value: 'www.example.com/b', href: 'https://www.example.com/b' },
       { type: 'text', value: '.' }
-    ])
-  })
+    ]);
+  });
 
   it('tokenizes hashtags without swallowing preceding text', () => {
     expect(tokenizeDescriptionLine('Tags: #music #video')).toEqual([
@@ -18,6 +18,6 @@ describe('description formatter', () => {
       { type: 'hashtag', value: '#music', href: 'https://www.youtube.com/hashtag/music' },
       { type: 'text', value: ' ' },
       { type: 'hashtag', value: '#video', href: 'https://www.youtube.com/hashtag/video' }
-    ])
-  })
-})
+    ]);
+  });
+});

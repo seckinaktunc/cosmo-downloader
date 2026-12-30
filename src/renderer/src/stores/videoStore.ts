@@ -6,7 +6,8 @@ import type {
   VideoMetadata
 } from '../../../shared/types';
 import { getValidLookingSingleVideoUrl } from '../lib/urlInput';
-import { validateUrl } from '../lib/validateUrl';
+import { getMetadataAutoFetchKey } from '../lib/metadataAutoFetch';
+import { validateUrl } from '@shared/url';
 import { useDownloadStore } from './downloadStore';
 import { useUiStore } from './uiStore';
 
@@ -29,6 +30,7 @@ type VideoState = {
   stage: DownloadStage;
   error?: string;
   activeRequestId?: string;
+  fetchKey?: string | null;
   activeFetchLog: MetadataFetchLifecycleEvent | null;
   consumedPreviewId?: string;
   isSubscribed: boolean;
@@ -59,6 +61,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       url,
       metadata: null,
       stage: validLookingUrl ? 'fetching_metadata' : 'idle',
+      fetchKey: undefined,
       error: undefined,
       activeRequestId: undefined,
       activeFetchLog: null
@@ -77,6 +80,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       url: '',
       metadata: null,
       stage: 'idle',
+      fetchKey: undefined,
       error: undefined,
       activeRequestId: undefined,
       activeFetchLog: null
@@ -124,6 +128,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     const requestId = crypto.randomUUID();
     set({
       activeRequestId: requestId,
+      fetchKey: getMetadataAutoFetchKey(url, settings),
       stage: 'fetching_metadata',
       error: undefined,
       activeFetchLog: null
@@ -183,7 +188,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     }
 
     if (fetchResult.error.code === 'CANCELLED') {
-      set({ activeFetchLog: null, activeRequestId: undefined });
+      set({ activeFetchLog: null, activeRequestId: undefined, fetchKey: undefined });
       return;
     }
 

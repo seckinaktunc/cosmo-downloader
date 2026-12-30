@@ -1,5 +1,5 @@
 import '@fontsource-variable/space-grotesk';
-import '../globals.css';
+import './splash.css';
 import '../i18n';
 
 import { StrictMode } from 'react';

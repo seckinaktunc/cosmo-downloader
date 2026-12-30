@@ -1,3 +1,4 @@
+import type { ExportSettings } from '../shared/types';
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc';
 import type { ExportPreferences } from '../shared/exportPreferences';
@@ -58,6 +59,9 @@ import type {
   WindowAction
 } from '../shared/types';
 
+if (process.argv.includes('--cosmo-smoke-check'))
+  ipcRenderer.send('cosmo:smoke-sandbox', process.sandboxed, process.contextIsolated);
+
 type Unsubscribe = () => void;
 
 export type CosmoApi = {
@@ -111,7 +115,6 @@ export type CosmoApi = {
     start: (request: DownloadStartRequest) => Promise<IpcResult<DownloadProgress>>;
     cancel: () => Promise<IpcResult<null>>;
     onProgress: (listener: (progress: DownloadProgress) => void) => Unsubscribe;
-    onState: (listener: (progress: DownloadProgress) => void) => Unsubscribe;
   };
   logs: {
     latest: () => Promise<IpcResult<MediaLogSource | null>>;
@@ -136,7 +139,7 @@ export type CosmoApi = {
     moveMany: (request: QueueMoveManyRequest) => Promise<IpcResult<QueueSnapshot>>;
     updateExportSettings: (
       request: QueueExportSettingsUpdateRequest
-    ) => Promise<IpcResult<QueueSnapshot>>;
+    ) => Promise<IpcResult<ExportSettings>>;
     retry: (request: QueueItemRequest) => Promise<IpcResult<QueueSnapshot>>;
     clear: () => Promise<IpcResult<QueueSnapshot>>;
     onSnapshot: (listener: (snapshot: QueueSnapshot) => void) => Unsubscribe;
@@ -256,8 +259,7 @@ const api: CosmoApi = {
   download: {
     start: (request) => invoke<DownloadProgress>(IPC_CHANNELS.download.start, request),
     cancel: () => invoke<null>(IPC_CHANNELS.download.cancel),
-    onProgress: (listener) => subscribe<DownloadProgress>(IPC_CHANNELS.download.progress, listener),
-    onState: (listener) => subscribe<DownloadProgress>(IPC_CHANNELS.download.state, listener)
+    onProgress: (listener) => subscribe<DownloadProgress>(IPC_CHANNELS.download.progress, listener)
   },
   logs: {
     latest: () => invoke<MediaLogSource | null>(IPC_CHANNELS.logs.latest),
@@ -283,7 +285,7 @@ const api: CosmoApi = {
     move: (request) => invoke<QueueSnapshot>(IPC_CHANNELS.queue.move, request),
     moveMany: (request) => invoke<QueueSnapshot>(IPC_CHANNELS.queue.moveMany, request),
     updateExportSettings: (request) =>
-      invoke<QueueSnapshot>(IPC_CHANNELS.queue.updateExportSettings, request),
+      invoke<ExportSettings>(IPC_CHANNELS.queue.updateExportSettings, request),
     retry: (request) => invoke<QueueSnapshot>(IPC_CHANNELS.queue.retry, request),
     clear: () => invoke<QueueSnapshot>(IPC_CHANNELS.queue.clear),
     onSnapshot: (listener) => subscribe<QueueSnapshot>(IPC_CHANNELS.queue.snapshot, listener),
@@ -335,8 +337,21 @@ const api: CosmoApi = {
   }
 };
 
-if (process.contextIsolated) {
-  contextBridge.exposeInMainWorld('cosmo', api);
-} else {
-  (window as Window & typeof globalThis & { cosmo: CosmoApi }).cosmo = api;
+// The splash only needs localized update status and its two actions. The main process
+// independently authorizes calls from the registered top-level document of each window.
+if (process.contextIsolated && process.isMainFrame) {
+  const splashApi = {
+    settings: { get: api.settings.get },
+    updates: {
+      getState: api.updates.getState,
+      onState: api.updates.onState,
+      onSplashEvent: api.updates.onSplashEvent,
+      continueWithoutUpdate: api.updates.continueWithoutUpdate,
+      openReleasePage: api.updates.openReleasePage
+    }
+  };
+  contextBridge.exposeInMainWorld(
+    'cosmo',
+    process.argv.includes('--cosmo-splash') ? splashApi : api
+  );
 }

@@ -27,7 +27,7 @@ type DownloadState = {
   reset: () => void;
   resetForNewPreview: () => void;
   trackPreviewDownload: (queueItemId: string, sourceUrl: string) => void;
-  markTrackedPreviewCompleted: (queueItemId: string) => void;
+  observeQueueProgress: (progress: DownloadProgress) => void;
   clearPreviewDownloadState: () => void;
 };
 
@@ -84,28 +84,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
 
     window.cosmo.download.onProgress((progress) => {
       if (progress.queuedItemId != null) {
-        set((state) => {
-          if (progress.queuedItemId !== state.trackedPreviewQueueItemId) {
-            return {};
-          }
-
-          if (progress.stage === 'completed' && state.trackedPreviewUrl) {
-            return {
-              completedPreviewUrl: state.trackedPreviewUrl,
-              trackedPreviewQueueItemId: undefined,
-              trackedPreviewUrl: undefined
-            };
-          }
-
-          if (progress.stage === 'failed' || progress.stage === 'cancelled') {
-            return {
-              trackedPreviewQueueItemId: undefined,
-              trackedPreviewUrl: undefined
-            };
-          }
-
-          return {};
-        });
+        get().observeQueueProgress(progress);
         return;
       }
 
@@ -119,20 +98,15 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   },
 
   start: async (metadata, exportSettings, settings) => {
-    await startStandaloneDownload(
-      set,
-      get,
-      () => window.cosmo.download.start({ metadata, exportSettings, settings })
+    await startStandaloneDownload(set, get, () =>
+      window.cosmo.download.start({ metadata, exportSettings, settings })
     );
   },
 
   startHistory: async (entryId) =>
-    startStandaloneDownload(
-      set,
-      get,
-      () => window.cosmo.history.startDownload({ entryId }),
-      { clearPreviewTracking: true }
-    ),
+    startStandaloneDownload(set, get, () => window.cosmo.history.startDownload({ entryId }), {
+      clearPreviewTracking: true
+    }),
 
   cancel: async () => {
     await window.cosmo.download.cancel();
@@ -168,18 +142,17 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       completedPreviewUrl: undefined
     }),
 
-  markTrackedPreviewCompleted: (queueItemId) =>
-    set((state) => {
-      if (state.trackedPreviewQueueItemId !== queueItemId || !state.trackedPreviewUrl) {
-        return {};
-      }
-
-      return {
-        completedPreviewUrl: state.trackedPreviewUrl,
-        trackedPreviewQueueItemId: undefined,
-        trackedPreviewUrl: undefined
-      };
-    }),
+  observeQueueProgress: (progress) => {
+    const { trackedPreviewQueueItemId, trackedPreviewUrl } = get();
+    if (!trackedPreviewQueueItemId || trackedPreviewQueueItemId !== progress.queuedItemId) return;
+    if (!['completed', 'failed', 'cancelled'].includes(progress.stage)) return;
+    set({
+      ...(progress.stage === 'completed' &&
+        trackedPreviewUrl && { completedPreviewUrl: trackedPreviewUrl }),
+      trackedPreviewQueueItemId: undefined,
+      trackedPreviewUrl: undefined
+    });
+  },
 
   clearPreviewDownloadState: () =>
     set({

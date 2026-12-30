@@ -44,8 +44,7 @@ export const IPC_CHANNELS = {
   download: {
     start: 'download:start',
     cancel: 'download:cancel',
-    progress: 'download:progress',
-    state: 'download:state'
+    progress: 'download:progress'
   },
   logs: {
     latest: 'logs:latest',

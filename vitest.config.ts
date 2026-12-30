@@ -1,7 +1,10 @@
 import { resolve } from 'path';
 import { defineConfig } from 'vitest/config';
 
+import { offlineIcons } from './src/renderer/offlineIcons';
+
 export default defineConfig({
+  define: { __COSMO_ICONS__: JSON.stringify(offlineIcons) },
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src/renderer'),

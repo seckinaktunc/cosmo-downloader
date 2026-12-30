@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { dirname, join } from 'path';
 import { mergeExportSettings } from '../../shared/defaults';
-import { summarizePlaylist } from '../../shared/playlist';
+import { playlistEntryMetadata, summarizePlaylist } from '../../shared/playlist';
 import type { IpcResult, QueueAddPlaylistRequest, QueueItem } from '../../shared/types';
 import { fail, ok } from '../utils/ipcResult';
 import { formatFileName, downloadDirectory } from '../../shared/fileNaming';
@@ -33,23 +33,7 @@ export function buildPlaylistItems(
   for (const { entry, duplicate, index } of selected.items) {
     if (duplicate && !request.includeDuplicates) continue;
 
-    const media = {
-      requestId: randomUUID(),
-      playlistEntry: true,
-      playlistTitle: metadata.title,
-      playlistIndex: index + 1,
-      url: entry.url,
-      platform: metadata.platform,
-      title: entry.title,
-      thumbnail: entry.thumbnail,
-      duration: entry.duration,
-      uploader: entry.uploader,
-      containers: [],
-      videoCodecs: [],
-      audioCodecs: [],
-      fpsOptions: [],
-      formats: []
-    };
+    const media = playlistEntryMetadata(metadata, entry, index, randomUUID());
     const stem = formatFileName(settings.fileNameTemplate ?? '{title}', media, common);
     const savePath = join(directory, `${stem}.${common.outputFormat}`);
     items.push({

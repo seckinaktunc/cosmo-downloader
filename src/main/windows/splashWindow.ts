@@ -1,4 +1,6 @@
 import { join } from 'path';
+import { pathToFileURL } from 'node:url';
+import { registerRenderer } from '../ipc/rendererAccess';
 import { BrowserWindow } from 'electron';
 import { is } from '@electron-toolkit/utils';
 import { APP_ICON, APP_NAME } from '../appIdentity';
@@ -26,6 +28,7 @@ export function createSplashWindow(): BrowserWindow {
     backgroundColor: '#000000',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: ['--cosmo-splash'],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
@@ -36,11 +39,12 @@ export function createSplashWindow(): BrowserWindow {
     window.show();
   });
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    window.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/splash.html`);
-  } else {
-    window.loadFile(join(__dirname, '../renderer/splash.html'));
-  }
+  const rendererUrl =
+    is.dev && process.env.ELECTRON_RENDERER_URL
+      ? new URL('/splash.html', process.env.ELECTRON_RENDERER_URL).href
+      : pathToFileURL(join(__dirname, '../renderer/splash.html')).href;
+  registerRenderer(window.webContents, 'splash', rendererUrl);
+  void window.loadURL(rendererUrl);
 
   return window;
 }

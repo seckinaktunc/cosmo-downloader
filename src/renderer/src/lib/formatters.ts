@@ -1,4 +1,4 @@
-import type { DownloadProgress, DownloadStage } from '../../../shared/types';
+import type { DownloadProgress } from '../../../shared/types';
 
 export function formatDuration(seconds?: number): string {
   if (!seconds || seconds <= 0) {
@@ -36,28 +36,6 @@ export function formatPercent(value?: number): string {
   return `${Math.round(Math.max(0, Math.min(100, value)))}%`;
 }
 
-function formatStage(stage: DownloadStage): string {
-  return stage
-    .split('_')
-    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
-    .join(' ');
-}
-
-export function formatStageHeadline(
-  progress: DownloadProgress | null | undefined,
-  fallbackStage: DownloadStage
-): string {
-  const stage = progress?.stage ?? fallbackStage;
-  const label = progress?.stageLabel ?? formatStage(stage);
-  const percent = formatPercent(progress?.percentage);
-
-  if ((stage === 'downloading' || stage === 'processing') && percent) {
-    return `${label} (${percent})`;
-  }
-
-  return label;
-}
-
 export function formatTransferDetail(progress: DownloadProgress | null | undefined): string {
   if (!progress) {
     return '';
@@ -92,14 +70,4 @@ export function formatTransferDetail(progress: DownloadProgress | null | undefin
   }
 
   return '';
-}
-
-export function formatResolution(value?: number): string {
-  if (!value) {
-    return 'Unknown';
-  }
-
-  if (value >= 2160) return '2160p 4K';
-  if (value >= 1440) return '1440p 2K';
-  return `${value}p`;
 }

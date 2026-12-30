@@ -1,29 +1,25 @@
-import { useCallback, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
-import type { ExportSettings } from '../../../shared/types'
-import { resolveExportSettingsTarget } from '../lib/exportSettingsResolver'
-import { useHistoryStore } from '../stores/historyStore'
-import { useQueueStore } from '../stores/queueStore'
-import { useUiStore } from '../stores/uiStore'
-import { useVideoStore } from '../stores/videoStore'
+import { useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { ExportSettings } from '../../../shared/types';
+import { resolveExportSettingsTarget } from '../lib/exportSettingsResolver';
+import { useHistoryStore } from '../stores/historyStore';
+import { useQueueStore } from '../stores/queueStore';
+import { useUiStore } from '../stores/uiStore';
+import { useVideoStore } from '../stores/videoStore';
 
 export function useActiveExportSettings(): ReturnType<typeof resolveExportSettingsTarget> & {
-  updateExportSettings: (update: Partial<ExportSettings>) => Promise<void>
+  updateExportSettings: (update: Partial<ExportSettings>) => Promise<void>;
 } {
-  const { t } = useTranslation()
-  const activeTarget = useUiStore((state) => state.activeExportTarget)
-  const previewExportSettings = useUiStore((state) => state.previewExportSettings)
-  const updatePreviewExportSettings = useUiStore((state) => state.updatePreviewExportSettings)
-  const setLastEditableExportSettings = useUiStore((state) => state.setLastEditableExportSettings)
-  const metadata = useVideoStore((state) => state.metadata)
-  const queueItems = useQueueStore((state) => state.items)
-  const updateQueueExportSettingsDebounced = useQueueStore(
-    (state) => state.updateExportSettingsDebounced
-  )
-  const historyEntries = useHistoryStore((state) => state.entries)
-  const updateHistoryExportSettingsDebounced = useHistoryStore(
-    (state) => state.updateExportSettingsDebounced
-  )
+  const { t } = useTranslation();
+  const activeTarget = useUiStore((state) => state.activeExportTarget);
+  const previewExportSettings = useUiStore((state) => state.previewExportSettings);
+  const updatePreviewExportSettings = useUiStore((state) => state.updatePreviewExportSettings);
+  const setLastEditableExportSettings = useUiStore((state) => state.setLastEditableExportSettings);
+  const metadata = useVideoStore((state) => state.metadata);
+  const queueItems = useQueueStore((state) => state.items);
+  const updateQueueExportSettings = useQueueStore((state) => state.updateExportSettings);
+  const historyEntries = useHistoryStore((state) => state.entries);
+  const updateHistoryExportSettings = useHistoryStore((state) => state.updateExportSettings);
 
   const resolved = useMemo(
     () =>
@@ -42,62 +38,64 @@ export function useActiveExportSettings(): ReturnType<typeof resolveExportSettin
         }
       }),
     [activeTarget, historyEntries, metadata, previewExportSettings, queueItems, t]
-  )
+  );
 
   const updateExportSettings = useCallback(
     async (update: Partial<ExportSettings>): Promise<void> => {
       if (!resolved.editable) {
-        return
+        return;
       }
 
-      const target = resolved.target
+      const target = resolved.target;
       if (target?.type === 'queue') {
-        const item = queueItems.find((candidate) => candidate.id === target.itemId)
+        const item = useQueueStore
+          .getState()
+          .items.find((candidate) => candidate.id === target.itemId);
         if (!item) {
-          return
+          return;
         }
 
         const nextSettings = {
           ...item.exportSettings,
           ...update
-        }
-        updateQueueExportSettingsDebounced(item.id, nextSettings)
-        setLastEditableExportSettings(nextSettings)
-        return
+        };
+        setLastEditableExportSettings(nextSettings);
+        await updateQueueExportSettings(item.id, nextSettings);
+        return;
       }
 
       if (target?.type === 'history') {
-        const entry = historyEntries.find((candidate) => candidate.id === target.entryId)
+        const entry = useHistoryStore
+          .getState()
+          .entries.find((candidate) => candidate.id === target.entryId);
         if (!entry) {
-          return
+          return;
         }
 
         const nextSettings = {
           ...entry.exportSettings,
           ...update
-        }
-        updateHistoryExportSettingsDebounced(entry.id, nextSettings)
-        setLastEditableExportSettings(nextSettings)
-        return
+        };
+        setLastEditableExportSettings(nextSettings);
+        await updateHistoryExportSettings(entry.id, nextSettings);
+        return;
       }
 
-      const nextSettings = updatePreviewExportSettings(update)
-      setLastEditableExportSettings(nextSettings)
+      const nextSettings = updatePreviewExportSettings(update);
+      setLastEditableExportSettings(nextSettings);
     },
     [
-      historyEntries,
-      queueItems,
       resolved.editable,
       resolved.target,
       setLastEditableExportSettings,
-      updateHistoryExportSettingsDebounced,
+      updateHistoryExportSettings,
       updatePreviewExportSettings,
-      updateQueueExportSettingsDebounced
+      updateQueueExportSettings
     ]
-  )
+  );
 
   return {
     ...resolved,
     updateExportSettings
-  }
+  };
 }

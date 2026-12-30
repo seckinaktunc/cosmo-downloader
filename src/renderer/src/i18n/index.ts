@@ -7,9 +7,9 @@ import zhCN from './zh_CN.json';
 export const DEFAULT_LOCALE = 'en_US';
 
 export const SUPPORTED_LOCALES = [
-  { value: 'en_US', label: 'English (US)', icon: 'flag:us-4x3' },
-  { value: 'tr_TR', label: 'Türkçe', icon: 'flag:tr-4x3' },
-  { value: 'zh_CN', label: '简体中文', icon: 'flag:cn-4x3' }
+  { value: 'en_US', label: 'English (US)', flag: 'us' },
+  { value: 'tr_TR', label: 'Türkçe', flag: 'tr' },
+  { value: 'zh_CN', label: '简体中文', flag: 'cn' }
 ] as const;
 
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number]['value'];
@@ -23,6 +23,12 @@ export function resolveSupportedLocale(value: string): SupportedLocale {
 export async function changeInterfaceLanguage(value: string): Promise<void> {
   await i18next.changeLanguage(resolveSupportedLocale(value));
 }
+
+i18next.on('languageChanged', (language) => {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = resolveSupportedLocale(language).replace('_', '-');
+  }
+});
 
 void i18next.use(initReactI18next).init({
   lng: DEFAULT_LOCALE,

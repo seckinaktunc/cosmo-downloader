@@ -1,3 +1,5 @@
+import { savedSettings, savedMetadata } from './savedMedia';
+import { withCookieConsent } from './cookieConsent';
 import { app, webContents, type WebContents } from 'electron';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
@@ -39,6 +41,7 @@ type QueueOptions = {
 };
 
 type QueueOperation = {
+  done?: Promise<void>;
   resolvingRequestId?: string;
   stop?: 'pause' | 'cancel' | 'skip';
 };
@@ -46,6 +49,7 @@ type QueueOperation = {
 type LoadedQueueItems = {
   items: QueueItem[];
   needsRewrite: boolean;
+  discardedInvalid?: boolean;
 };
 
 const QUEUE_STATUSES = new Set<QueueItem['status']>([
@@ -83,21 +87,29 @@ function withFetchLog(
 
 function deserializeItems(value: unknown, removeCompleted: boolean): LoadedQueueItems {
   if (!Array.isArray(value)) {
-    return { items: [], needsRewrite: true };
+    return { items: [], needsRewrite: true, discardedInvalid: true };
   }
 
   let needsRewrite = false;
+  let discardedInvalid = false;
   const items: QueueItem[] = [];
 
+  const ids = new Set<string>();
   for (const item of value) {
     if (!(isRecord(item) && typeof item.id === 'string' && isRecord(item.metadata))) {
-      needsRewrite = true;
+      discardedInvalid = true;
       continue;
     }
 
     const status = QUEUE_STATUSES.has(item.status as QueueItem['status'])
       ? (item.status as QueueItem['status'])
-      : 'pending';
+      : 'paused';
+    const metadata = savedMetadata(item.metadata, item.id);
+    if (!metadata || !item.id || ids.has(item.id)) {
+      discardedInvalid = true;
+      continue;
+    }
+    ids.add(item.id);
     const exportSettings = mergeExportSettings(item.exportSettings);
     const hadRuntimeProgress = item.progress != null;
 
@@ -123,9 +135,9 @@ function deserializeItems(value: unknown, removeCompleted: boolean): LoadedQueue
       id: item.id,
       playlistRequestId:
         typeof item.playlistRequestId === 'string' ? item.playlistRequestId : undefined,
-      metadata: item.metadata as QueueItem['metadata'],
+      metadata,
       exportSettings,
-      settings: item.settings as QueueItem['settings'],
+      settings: savedSettings(item.settings),
       status: normalizedStatus,
       createdAt: typeof item.createdAt === 'string' ? item.createdAt : now(),
       progress: undefined,
@@ -146,15 +158,16 @@ function deserializeItems(value: unknown, removeCompleted: boolean): LoadedQueue
     });
   }
 
-  return { items, needsRewrite };
+  return { items, needsRewrite, discardedInvalid };
 }
 
 function loadItems(
   filePath: string,
   removeCompleted: boolean
 ): ReturnType<typeof loadJsonFileState<LoadedQueueItems>> {
-  return loadJsonFileState(filePath, {
+  return loadJsonFileState<LoadedQueueItems>(filePath, {
     createFallback: () => ({ items: [], needsRewrite: false }),
+    preserveOriginal: (loaded) => !!loaded.discardedInvalid,
     deserialize: (value) => deserializeItems(value, removeCompleted)
   });
 }
@@ -174,7 +187,10 @@ export class QueueService {
     private readonly downloadService: DownloadService,
     private readonly historyService: HistoryService,
     private readonly filePath: string = join(app.getPath('userData'), QUEUE_FILE),
-    private readonly metadataCoordinator?: Pick<VideoMetadataCoordinator, 'fetch' | 'cancel'>,
+    private readonly metadataCoordinator?: Pick<
+      VideoMetadataCoordinator,
+      'fetch' | 'cancel' | 'playlistBrowser'
+    >,
     private readonly options: QueueOptions = {}
   ) {
     const loaded = loadItems(filePath, options.getSettings?.().removeCompletedItems ?? true);
@@ -189,8 +205,12 @@ export class QueueService {
     });
 
     if (loaded.needsRewrite || loaded.wasMissing || loaded.value.needsRewrite) {
-      void this.persistence.flushNow();
+      this.persistence.flushInBackground();
     }
+  }
+
+  attach(sender: WebContents): void {
+    if (this.activeWebContents?.isDestroyed()) this.activeWebContents = sender;
   }
 
   getSnapshot(): QueueSnapshot {
@@ -260,7 +280,19 @@ export class QueueService {
   }
 
   addPlaylist(request: QueueAddPlaylistRequest): IpcResult<QueueAddPlaylistResult> {
-    const result = buildPlaylistItems(request, this.items);
+    // The renderer supplies today's settings even for a playlist opened from
+    // history. A missing or expired source cannot grant new cookie access.
+    const { requestId } = request.metadata;
+    const originalBrowser =
+      this.historyService.findPlaylistByRequestId(requestId)?.settings.cookiesBrowser ??
+      this.metadataCoordinator?.playlistBrowser(requestId) ??
+      'none';
+    const settings = withCookieConsent(
+      request.settings,
+      this.options.getSettings?.() ?? request.settings,
+      originalBrowser
+    );
+    const result = buildPlaylistItems({ ...request, settings }, this.items);
     if (!result.ok) return result;
     const added = result.data.length;
     if (added) this.enqueue(result.data);
@@ -428,7 +460,9 @@ export class QueueService {
     return ok(this.getSnapshot());
   }
 
-  updateExportSettings(request: QueueExportSettingsUpdateRequest): IpcResult<QueueSnapshot> {
+  updateExportSettings(
+    request: QueueExportSettingsUpdateRequest
+  ): IpcResult<QueueItem['exportSettings']> {
     const item = this.items.find((candidate) => candidate.id === request.itemId);
     if (!item) {
       return fail('NOT_FOUND', 'Queue item not found.');
@@ -441,14 +475,22 @@ export class QueueService {
     item.exportSettings = mergeExportSettings(request.exportSettings);
     item.requestedOutputPath = item.exportSettings.savePath;
     item.updatedAt = now();
-    this.schedulePersistAndBroadcast();
-    return ok(this.getSnapshot());
+    // Acknowledge only the edited fields. The sole renderer already has the row.
+    this.persistence.scheduleWrite();
+    return ok(item.exportSettings);
   }
 
   clear(): IpcResult<QueueSnapshot> {
     this.items = this.items.filter((item) => item.status === 'active');
     this.schedulePersistAndBroadcast();
     return ok(this.getSnapshot());
+  }
+
+  async stopAndWait(): Promise<void> {
+    this.paused = true;
+    for (const id of this.operations.keys()) this.stopOperation(id, 'pause');
+    await Promise.allSettled(Array.from(this.operations.values(), (operation) => operation.done));
+    this.activeWebContents = null;
   }
 
   async dispose(): Promise<void> {
@@ -514,7 +556,9 @@ export class QueueService {
 
   private startNext(): void {
     const sender = this.activeWebContents;
-    if (this.paused || !sender || sender.isDestroyed()) return;
+    if (this.paused || !sender) return;
+    // The queue belongs to the main process. A closed window only stops
+    // receiving progress. Keep scheduling and rebind on the next queue read.
 
     const limit = this.options.getSettings?.().simultaneousDownloads ?? 1;
     while (this.operations.size < limit) {
@@ -527,7 +571,7 @@ export class QueueService {
       this.operations.set(item.id, operation);
       if (this.options.getSettings) this.startedInRun.add(item.id);
       this.reportActivity();
-      void this.runItem(item, sender, operation)
+      operation.done = this.runItem(item, sender, operation)
         .catch((error) => {
           // A failed queue/history write must not strand the worker slot.
           const interrupted = item.status === 'active';
@@ -537,7 +581,8 @@ export class QueueService {
             item.updatedAt = now();
           }
           if (interrupted || this.options.getSettings) this.broadcastSnapshot();
-          console.error('Queue item failed:', error);
+          this.persistence.scheduleWrite();
+          console.error('Queue item failed. Pending changes will be retried.');
         })
         .finally(() => {
           this.operations.delete(item.id);
@@ -570,7 +615,7 @@ export class QueueService {
     const settings = this.options.getSettings?.();
     if (settings) {
       item.settings = {
-        ...item.settings,
+        ...withCookieConsent(item.settings, settings),
         speedLimitMbps: settings.speedLimitMbps,
         retryFailedDownloads: settings.retryFailedDownloads,
         gpuVideoEncoding: settings.gpuVideoEncoding
@@ -605,7 +650,9 @@ export class QueueService {
             {
               metadata: item.metadata,
               exportSettings: item.exportSettings,
-              settings: item.settings,
+              settings: this.options.getSettings
+                ? withCookieConsent(item.settings, this.options.getSettings())
+                : item.settings,
               outputPath: item.requestedOutputPath
             },
             {
@@ -654,7 +701,16 @@ export class QueueService {
     // Publish the terminal state before clearing the percentage. Otherwise an
     // active row briefly loses its progress while the history write is pending.
     this.broadcastSnapshot();
-    this.emitQueueProgress(item.id, undefined, logPath, true);
+    const final = result.ok
+      ? decorateProgress(result.data)
+      : decorateProgress({
+          stage: operation.stop || result.error.code === 'CANCELLED' ? 'cancelled' : 'failed',
+          stageLabel: '',
+          logPath
+        });
+    // A single terminal delta also settles preview tracking after row removal.
+    this.emitQueueProgress(item.id, final, logPath, true);
+
     await this.persistence.flushNow();
   }
 

@@ -1,267 +1,197 @@
+'use client';
+
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { cn } from '@renderer/lib/utils';
-import { Slot } from '@radix-ui/react-slot';
-import Icon, { IconName } from '../miscellaneous/Icon';
-import { useEffect, useRef, useState } from 'react';
-import { Tooltip } from './Tooltip';
+import { cn } from 'cn';
+import { Slot } from 'radix-ui';
+import { useDirection } from '@renderer/components/layout/DirectionProvider';
+import { Icon, type IconName } from './Icon';
+import { Tooltip, TooltipContent, TooltipTrigger } from './Tooltip';
 
-export type ButtonSize = NonNullable<React.ComponentProps<typeof Button>['size']>;
+const buttonVariants = cva(
+  "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none cursor-pointer focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-70 dark:disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  {
+    variants: {
+      variant: {
+        default: 'bg-foreground text-background hover:bg-foreground/75',
+        secondary: 'border-border bg-card text-card-foreground hover:text-foreground',
+        outline:
+          'border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50',
+        ghost: 'hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground',
+        success:
+          'bg-green-600/10 text-green-700 hover:bg-green-600/20 focus-visible:border-green-600/40 focus-visible:ring-green-600/20 dark:bg-green-400/10 dark:text-green-400 dark:hover:bg-green-400/20 dark:focus-visible:ring-green-400/40',
+        destructive:
+          'bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40',
+        link: 'text-primary underline-offset-4 hover:underline'
+      },
+      size: {
+        default:
+          'h-10 gap-2 px-3 has-data-[icon=inline-end]:pe-2 has-data-[icon=inline-start]:ps-2',
+        xs: "h-6 gap-1 rounded-[min(var(--radius-md),10px)] px-2 text-xs in-data-[slot=button-group]:rounded-md has-data-[icon=inline-end]:pe-1.5 has-data-[icon=inline-start]:ps-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-8 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-md has-data-[icon=inline-end]:pe-1.5 has-data-[icon=inline-start]:ps-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        lg: 'h-12 gap-2 px-4 has-data-[icon=inline-end]:pe-2 has-data-[icon=inline-start]:ps-2',
+        icon: "size-10 [&_svg:not([class*='size-'])]:size-5",
+        'icon-xs':
+          "size-6 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-md [&_svg:not([class*='size-'])]:size-3",
+        'icon-sm':
+          'size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-md',
+        'icon-lg': "size-9 [&_svg:not([class*='size-'])]:size-5"
+      }
+    },
+    defaultVariants: {
+      variant: 'default',
+      size: 'default'
+    }
+  }
+);
 
 type ButtonProps = React.ComponentProps<'button'> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
+    label?: string;
     icon?: IconName;
-    iconSize?: number;
     iconPosition?: 'start' | 'end';
-    label?: React.ReactNode;
-    tooltip?: string;
-    rounded?: boolean;
-    ripple?: boolean;
-    isActive?: boolean;
+    loading?: boolean;
+    tooltip?: React.ReactNode;
   };
-
-const buttonVariants = cva(
-  [
-    'group/button relative inline-flex shrink-0 items-center justify-center',
-    'border border-transparent whitespace-nowrap overflow-hidden cursor-pointer',
-    'focus-visible:ring-2 focus-visible:ring-white/70',
-    'disabled:cursor-not-allowed disabled:opacity-50',
-    'duration-300 hover:duration-0',
-    '[&_[data-slot=label]]:transition-colors',
-    '[&_[data-slot=label]]:duration-300',
-    'hover:[&_[data-slot=label]]:duration-0',
-    '[&_[data-slot=icon]]:transition-opacity',
-    '[&_[data-slot=icon]]:duration-300',
-    'hover:[&_[data-slot=icon]]:duration-0'
-  ].join(' '),
-  {
-    variants: {
-      variant: {
-        primary: 'bg-white text-black hover:bg-white/90',
-        secondary:
-          'bg-gray-850 [&_[data-slot=label]]:text-white/50 [&_[data-slot=icon]]:opacity-50 border border-white/10 hover:bg-gray-800 not-disabled:hover:[&_[data-slot=icon]]:opacity-100',
-        ghost:
-          '[&_[data-slot=label]]:text-white/50 [&_[data-slot=icon]]:opacity-50 hoverdata-[icon=false]:[&_[data-slot=label]]::text-white not-disabled:hover:[&_[data-slot=icon]]:opacity-100 active:opacity-50',
-        link: 'text-white underline-offset-2 hover:underline'
-      },
-      size: {
-        default: 'h-11 px-3 gap-2 [&_[data-slot=label]]:text-base',
-        xs: 'h-8 px-2 gap-2 [&_[data-slot=label]]:text-sm',
-        sm: 'h-10 px-2.5 gap-2 [&_[data-slot=label]]:text-base',
-        lg: 'h-12 px-4 gap-2 [&_[data-slot=label]]:text-base',
-        xl: 'h-14 px-4 gap-3 [&_[data-slot=label]]:text-base',
-
-        full: 'h-11 w-full px-3 gap-2 [&_[data-slot=label]]:text-sm',
-        'full-xs': 'h-8 w-full px-2 gap-2 [&_[data-slot=label]]:text-sm',
-        'full-sm': 'h-10 w-full px-2.5 gap-2 [&_[data-slot=label]]:text-base',
-        'full-lg': 'h-12 w-full px-4 gap-2 [&_[data-slot=label]]:text-base',
-        'full-xl': 'h-14 w-full px-4 gap-3 [&_[data-slot=label]]:text-base',
-
-        auto: 'h-auto w-auto p-0 gap-1 [&_[data-slot=label]]:text-sm',
-        'auto-xs': 'h-auto w-auto p-0 gap-1 [&_[data-slot=label]]:text-xs',
-        'auto-sm': 'h-auto w-auto p-0 gap-1.5 [&_[data-slot=label]]:text-xs',
-        'auto-lg': 'h-auto w-auto p-0 gap-2 [&_[data-slot=label]]:text-sm',
-        'auto-xl': 'h-auto w-auto p-0 gap-2.5 [&_[data-slot=label]]:text-base',
-
-        icon: 'size-11',
-        'icon-xs': 'size-8',
-        'icon-sm': 'size-10',
-        'icon-lg': 'size-12',
-        'icon-xl': 'size-14'
-      },
-      isActive: {
-        true: '',
-        false: ''
-      }
-    },
-    defaultVariants: {
-      variant: 'primary',
-      size: 'default',
-      isActive: false
-    },
-    compoundVariants: [
-      {
-        variant: 'secondary',
-        isActive: true,
-        class:
-          'bg-white text-black hover:bg-white border-white/20 [&_[data-slot=label]]:text-black [&_[data-slot=icon]]:opacity-100'
-      },
-      {
-        variant: 'ghost',
-        isActive: true,
-        class: '[&_[data-slot=icon]]:opacity-100 [&_[data-slot=label]]:text-white'
-      }
-    ]
-  }
-);
-
-const iconSizeMap = {
-  xs: 16,
-  sm: 18,
-  default: 20,
-  lg: 20,
-  xl: 22,
-
-  'icon-full': 20,
-  'icon-full-xs': 16,
-  'icon-full-sm': 18,
-  'icon-full-lg': 22,
-  'icon-full-xl': 24,
-
-  auto: 16,
-  'auto-xs': 14,
-  'auto-sm': 14,
-  'auto-lg': 16,
-  'auto-xl': 18,
-
-  icon: 20,
-  'icon-xs': 16,
-  'icon-sm': 18,
-  'icon-lg': 22,
-  'icon-xl': 24
-} as const;
-
-const RIPPLE_DURATION_MS = 600;
 
 function Button({
   className,
-  variant = 'primary',
+  variant = 'default',
   size = 'default',
   asChild = false,
-  icon,
-  iconSize,
-  iconPosition = 'start',
   label,
+  icon,
+  iconPosition = 'start',
+  loading = false,
   tooltip,
-  rounded = false,
-  ripple = false,
-  isActive = false,
   children,
+  disabled,
   onClick,
+  onClickCapture,
+  tabIndex,
+  dir,
   ...props
 }: ButtonProps): React.JSX.Element {
-  const Comp = asChild ? Slot : 'button';
-  const resolvedSize = size ?? (variant === 'link' ? 'auto' : 'default');
-  const isIconOnly = String(resolvedSize).startsWith('icon');
-  const resolvedIconSize = iconSizeMap[resolvedSize ?? 'default'];
-  const isDisabled = props.disabled === true;
+  const direction = useDirection();
+  const Comp = asChild ? Slot.Root : 'button';
+  const isDisabled = disabled || loading;
+  const hasChildren = children !== undefined && children !== null;
+  const iconElement = icon ? (
+    <Icon name={icon} data-icon={`inline-${iconPosition}`} aria-hidden="true" />
+  ) : null;
 
-  const [buttonRipples, setButtonRipples] = useState<
-    Array<{ x: number; y: number; size: number; key: number }>
-  >([]);
-  const rippleKeyRef = useRef(0);
-  const rippleTimeoutsRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const content = hasChildren ? (
+    children
+  ) : (
+    <>
+      {iconElement}
+      {label}
+    </>
+  );
 
-  const createRipple = (event: React.MouseEvent<HTMLButtonElement>): void => {
-    const button = event.currentTarget;
-    const rect = button.getBoundingClientRect();
-    const size = Math.max(rect.width, rect.height);
-    const triggeredByKeyboard = event.detail === 0;
-    const x = triggeredByKeyboard
-      ? rect.width / 2 - size / 2
-      : event.clientX - rect.left - size / 2;
-    const y = triggeredByKeyboard
-      ? rect.height / 2 - size / 2
-      : event.clientY - rect.top - size / 2;
+  function renderContent(value: React.ReactNode): React.JSX.Element {
+    return (
+      <>
+        <span
+          data-slot="button-content"
+          className={cn(
+            'inline-flex min-w-0 items-center justify-center gap-1.5',
+            !hasChildren && (iconPosition === 'end' ? 'flex-row-reverse' : 'flex-row'),
+            loading && 'opacity-0'
+          )}
+        >
+          {value}
+        </span>
+        {loading && (
+          <span
+            data-slot="button-spinner"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center"
+            aria-hidden="true"
+          >
+            <Icon name="spinner" />
+          </span>
+        )}
+      </>
+    );
+  }
 
-    const rippleKey = rippleKeyRef.current++;
-    const newRipple = { x, y, size, key: rippleKey };
-    setButtonRipples((prevRipples) => [...prevRipples, newRipple]);
-
-    const timeout = setTimeout(() => {
-      setButtonRipples((prevRipples) =>
-        prevRipples.filter((existingRipple) => existingRipple.key !== rippleKey)
-      );
-      rippleTimeoutsRef.current = rippleTimeoutsRef.current.filter(
-        (existingTimeout) => existingTimeout !== timeout
-      );
-    }, RIPPLE_DURATION_MS);
-
-    rippleTimeoutsRef.current.push(timeout);
+  type SlottedChildProps = {
+    children?: React.ReactNode;
+    onClick?: React.MouseEventHandler<HTMLElement>;
+    onClickCapture?: React.MouseEventHandler<HTMLElement>;
+    tabIndex?: number;
+    'aria-disabled'?: boolean;
   };
 
-  const handleClick = (event: React.MouseEvent<HTMLButtonElement>): void => {
-    if (ripple) {
-      createRipple(event);
-    }
+  const buttonContent =
+    asChild && React.isValidElement<SlottedChildProps>(children)
+      ? React.cloneElement(
+          children,
+          {
+            'aria-disabled': isDisabled || children.props['aria-disabled'],
+            tabIndex: isDisabled ? -1 : (children.props.tabIndex ?? tabIndex),
+            onClickCapture: (event) => {
+              if (isDisabled) {
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+              }
 
-    onClick?.(event);
-  };
+              children.props.onClickCapture?.(event);
+              onClickCapture?.(event as React.MouseEvent<HTMLButtonElement>);
+            },
+            onClick: (event) => {
+              if (isDisabled) {
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+              }
 
-  useEffect(() => {
-    return () => {
-      rippleTimeoutsRef.current.forEach((timeout) => clearTimeout(timeout));
-      rippleTimeoutsRef.current = [];
-    };
-  }, []);
+              children.props.onClick?.(event);
+              onClick?.(event as React.MouseEvent<HTMLButtonElement>);
+            }
+          },
+          renderContent(children.props.children)
+        )
+      : renderContent(content);
 
   const button = (
     <Comp
+      {...props}
+      type={props.type}
       data-slot="button"
       data-variant={variant}
-      data-size={resolvedSize}
-      data-active={isActive ? 'true' : undefined}
-      data-icon={icon ? 'true' : 'false'}
-      data-label={label}
+      data-size={size}
+      dir={dir ?? direction}
       className={cn(
-        buttonVariants({ variant, size: resolvedSize, isActive, className }),
-        rounded && 'rounded-lg'
+        'relative',
+        buttonVariants({ variant, size, className }),
+        asChild && isDisabled && 'pointer-events-none'
       )}
-      onClick={handleClick}
-      {...props}
+      disabled={asChild ? undefined : isDisabled}
+      aria-disabled={asChild && isDisabled ? true : props['aria-disabled']}
+      aria-busy={loading || undefined}
+      tabIndex={asChild && isDisabled ? -1 : tabIndex}
+      onClick={asChild ? undefined : onClick}
+      onClickCapture={asChild ? undefined : onClickCapture}
     >
-      {ripple && (
-        <span className="pointer-events-none absolute inset-0">
-          {buttonRipples.map((rippleItem) => (
-            <span
-              className={cn(
-                'animate-rippling absolute rounded-full',
-                variant === 'primary' || (isActive && variant !== 'ghost')
-                  ? 'bg-black/50'
-                  : 'bg-white/25'
-              )}
-              key={rippleItem.key}
-              style={
-                {
-                  width: `${rippleItem.size}px`,
-                  height: `${rippleItem.size}px`,
-                  top: `${rippleItem.y}px`,
-                  left: `${rippleItem.x}px`,
-                  transform: 'scale(0)',
-                  '--duration': `${RIPPLE_DURATION_MS}ms`
-                } as React.CSSProperties
-              }
-            />
-          ))}
-        </span>
-      )}
-      <span
-        className={cn(
-          iconPosition === 'start' ? 'flex-row' : 'flex-row-reverse',
-          'relative z-10 inline-flex items-center justify-center gap-[inherit]'
-        )}
-      >
-        {icon && (
-          <span data-slot="icon">
-            <Icon name={icon} size={iconSize ?? resolvedIconSize} />
-          </span>
-        )}
-        {children ?? (!isIconOnly && <span data-slot="label">{label}</span>)}
-      </span>
+      {buttonContent}
     </Comp>
   );
 
-  if (!tooltip) return button;
+  if (tooltip == null) {
+    return button;
+  }
 
-  return isDisabled ? (
-    <Tooltip label={tooltip}>{button}</Tooltip>
-  ) : (
-    <Tooltip asChild label={tooltip}>
-      {button}
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent>{tooltip}</TooltipContent>
     </Tooltip>
   );
 }
 
-export { Button };
-export default Button;
+// eslint-disable-next-line react-refresh/only-export-components
+export { Button, buttonVariants };
+export type { ButtonProps };

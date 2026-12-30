@@ -106,6 +106,37 @@ beforeEach(async () => {
   });
 });
 
+describe('cache invalidation', () => {
+  it('drops a summary requested before clearing the cache and invalidates previews', async () => {
+    installCosmoMock();
+    const revision = useSettingsStore.getState().cacheRevision;
+    let complete!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    vi.mocked(window.cosmo.video.getCacheSummary).mockImplementationOnce(async () => {
+      await delayed;
+      return ok({ sizeBytes: 512, hasClearableEntries: true });
+    });
+    const refreshing = useSettingsStore.getState().refreshCacheSummary();
+    await useSettingsStore.getState().clearCache();
+    complete();
+    await refreshing;
+    expect(useSettingsStore.getState().cacheRevision).toBe(revision + 1);
+    expect(useSettingsStore.getState().cacheSummary).toEqual(cacheSummary);
+  });
+
+  it('does not notify subscribers repeatedly for an unchanged cache summary', async () => {
+    installCosmoMock();
+    await useSettingsStore.getState().refreshCacheSummary();
+    const changed = vi.fn();
+    const unsubscribe = useSettingsStore.subscribe(changed);
+    await useSettingsStore.getState().refreshCacheSummary();
+    unsubscribe();
+    expect(changed).not.toHaveBeenCalled();
+  });
+});
+
 describe('useSettingsStore reset', () => {
   it('applies the saved settings and preset library together after reset', async () => {
     installCosmoMock({ ...baseSettings, hardwareAcceleration: false, interfaceLanguage: 'tr_TR' });

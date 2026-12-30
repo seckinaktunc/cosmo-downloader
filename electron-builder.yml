@@ -13,11 +13,11 @@ files:
   - '!src/*'
   - '!out-v2/**/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!electron.vite.config.v2.ts'
+  - '!plan/**/*'
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,README.md,LICENSE}'
   - '!docs/**/*'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.web.v2.json}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
   - '!tests/**/*'
   - '!scripts/**/*'
   - '!vitest.config.ts'
@@ -83,6 +83,8 @@ linux:
   maintainer: electronjs.org
   category: Utility
 appImage:
+  # Override the legacy builder's default --no-sandbox desktop argument.
+  executableArgs: []
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
 publish:

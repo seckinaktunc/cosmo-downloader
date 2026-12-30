@@ -7,6 +7,7 @@ import { createDefaultSettings, DEFAULT_EXPORT_SETTINGS } from '@shared/defaults
 import { IPC_CHANNELS } from '@shared/ipc';
 import { playlistKey, summarizePlaylist } from '@shared/playlist';
 import type {
+  CookieBrowser,
   FetchMetadataRequest,
   FetchMetadataResponse,
   QueueAddPlaylistRequest,
@@ -80,19 +81,21 @@ function resolved({ requestId, url }: FetchMetadataRequest): FetchMetadataRespon
 
 const metadata = {
   fetch: vi.fn<(request: FetchMetadataRequest) => Promise<FetchMetadataResponse>>(),
-  cancel: vi.fn()
+  cancel: vi.fn(),
+  playlistBrowser: vi.fn<(id: string) => CookieBrowser | undefined>()
 };
 const downloads = { start: vi.fn(), cancel: vi.fn() };
 let directory: string;
 let history: HistoryService;
 let service: QueueService;
 
-function createQueue(): QueueService {
+function createQueue(current = request.settings): QueueService {
   return new QueueService(
     downloads as unknown as DownloadService,
     history,
     join(directory, 'queue.json'),
-    metadata
+    metadata,
+    { getSettings: () => current }
   );
 }
 
@@ -115,6 +118,66 @@ afterEach(async () => {
 });
 
 describe('playlist queue', () => {
+  it.each([
+    ['none', 'firefox', 'firefox', 'none'],
+    ['chrome', 'firefox', 'firefox', 'none'],
+    ['firefox', 'firefox', 'none', 'none'],
+    ['firefox', 'none', 'firefox', 'none'],
+    ['firefox', 'firefox', 'firefox', 'firefox']
+  ] as const)(
+    'limits playlist cookies across history (%s), request (%s) and preferences (%s)',
+    async (saved, requested, current, expected) => {
+      history.recordFetch({
+        ...request,
+        settings: { ...request.settings, cookiesBrowser: saved },
+        status: 'fetched'
+      });
+      // A second fetch of the same URL must not replace the first request's consent.
+      history.recordFetch({
+        ...request,
+        metadata: { ...playlist, requestId: 'other' },
+        settings: { ...request.settings, cookiesBrowser: 'chrome' },
+        status: 'fetched'
+      });
+      await history.dispose();
+      await service.dispose();
+      history = new HistoryService(join(directory, 'history.json'));
+      service = createQueue({ ...request.settings, cookiesBrowser: current });
+      service.addPlaylist({
+        ...request,
+        settings: { ...request.settings, cookiesBrowser: requested },
+        indices: [0]
+      });
+      expect(service.getSnapshot().items[0].settings.cookiesBrowser).toBe(expected);
+      await service.dispose();
+      service = createQueue({ ...request.settings, cookiesBrowser: 'firefox' });
+      service.start(sender);
+      await vi.waitFor(() => expect(service.hasActiveItem()).toBe(false));
+      expect(metadata.fetch.mock.calls[0][0].settings.cookiesBrowser).toBe(expected);
+      expect(downloads.start.mock.calls[0][1].settings.cookiesBrowser).toBe(expected);
+    }
+  );
+
+  it('allows only the matching live preview when playlist history is absent', async () => {
+    const settings = { ...request.settings, cookiesBrowser: 'firefox' as const };
+    const parent = history.recordFetch({ ...request, status: 'fetched' });
+    history.remove(parent.id);
+    await service.dispose();
+    service = createQueue(settings);
+    metadata.playlistBrowser.mockImplementation((id) => (id === 'live' ? 'firefox' : undefined));
+    service.addPlaylist({ ...request, indices: [0], settings });
+    service.addPlaylist({
+      ...request,
+      metadata: { ...playlist, requestId: 'live' },
+      indices: [2],
+      settings
+    });
+    expect(service.getSnapshot().items.map((item) => item.settings.cookiesBrowser)).toEqual([
+      'none',
+      'firefox'
+    ]);
+  });
+
   it('counts repeats within the playlist and already queued videos using the same identity', () => {
     expect(playlistKey(entries[0].url)).toBe(playlistKey(entries[3].url));
     expect(summarizePlaylist(entries, [], request.indices)).toMatchObject({

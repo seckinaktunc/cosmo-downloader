@@ -19,12 +19,12 @@ describe('applyWindowMinimumHeight', () => {
       const window = new TestWindow();
       const browser = window as unknown as BrowserWindow;
       window[mode].mockReturnValue(true);
-      expect(applyWindowMinimumHeight(browser, 1392, true)).toBe(false);
+      expect(applyWindowMinimumHeight(browser, 1392)).toBe(false);
       expect(window.setMinimumSize).not.toHaveBeenCalled();
       expect(window.setSize).not.toHaveBeenCalled();
 
       window[mode].mockReturnValue(false);
-      expect(applyWindowMinimumHeight(browser, 800, true)).toBe(true);
+      expect(applyWindowMinimumHeight(browser, 800)).toBe(true);
       expect(window.setMinimumSize).toHaveBeenCalledWith(1180, 808);
       expect(window.setSize).toHaveBeenCalledWith(1280, 808);
     }
@@ -35,18 +35,11 @@ describe('applyWindowMinimumHeight', () => {
     const browser = window as unknown as BrowserWindow;
     window.getSize.mockReturnValue([1280, 950]);
     window.getContentSize.mockReturnValue([1280, 942]);
-    applyWindowMinimumHeight(browser, 800, true);
+    applyWindowMinimumHeight(browser, 800);
     expect(window.setMinimumSize).toHaveBeenCalledWith(1180, 808);
     expect(window.setSize).not.toHaveBeenCalled();
 
-    applyWindowMinimumHeight(browser, 960, true);
+    applyWindowMinimumHeight(browser, 960);
     expect(window.setSize).toHaveBeenCalledWith(1280, 968);
-  });
-
-  it('continues to treat V1 measurements as outer window minimums', () => {
-    const window = new TestWindow();
-    applyWindowMinimumHeight(window as unknown as BrowserWindow, 800, false);
-    expect(window.setMinimumSize).toHaveBeenCalledWith(1180, 800);
-    expect(window.setSize).not.toHaveBeenCalled();
   });
 });

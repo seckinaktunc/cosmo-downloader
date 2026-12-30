@@ -1,8 +1,15 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
+import { resolve } from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { requestRules } from '@main/ipc/requestValidation';
+import { createDefaultSettings, DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
 import { exportOptions } from '@shared/exportPreferences';
+import { IPC_CHANNELS } from '@shared/ipc';
+import { isTrimActive } from '@shared/trim';
 import type { AppSettings, VideoMetadata } from '@shared/types';
+import { normalizeExportSettings } from '@renderer/lib/exportSettings';
 import { useUiStore } from '@renderer/stores/uiStore';
+
+vi.mock('electron', () => ({ shell: {} }));
 
 const settings: AppSettings = {
   hardwareAcceleration: true,
@@ -39,32 +46,10 @@ function metadata(title: string, duration?: number): VideoMetadata {
 
 beforeEach(() => {
   useUiStore.setState({
-    activePanel: 'metadata',
-    previousMediaPanel: 'metadata',
     activeExportTarget: null,
     exportPreferences: undefined,
     previewExportSettings: DEFAULT_EXPORT_SETTINGS,
     lastEditableExportSettings: DEFAULT_EXPORT_SETTINGS
-  });
-});
-
-describe('useUiStore media panel history', () => {
-  it('restores the previous media panel when toggling the active panel closed', () => {
-    useUiStore.getState().openMediaPanel('queue');
-
-    expect(useUiStore.getState().activePanel).toBe('queue');
-
-    useUiStore.getState().toggleMediaPanel('queue');
-
-    expect(useUiStore.getState().activePanel).toBe('metadata');
-  });
-
-  it('keeps one-step history across queue and history panels', () => {
-    useUiStore.getState().openMediaPanel('queue');
-    useUiStore.getState().openMediaPanel('history');
-    useUiStore.getState().closeMediaPanel();
-
-    expect(useUiStore.getState().activePanel).toBe('queue');
   });
 });
 
@@ -139,7 +124,7 @@ describe('useUiStore per-video export settings', () => {
     });
   });
 
-  it('resolves the current source before saving a fetch while keeping reusable V2 choices', () => {
+  it('resolves the current source before saving a fetch while keeping reusable choices', () => {
     const lastUsed = exportOptions({ resolution: 4320, frameRate: 119.88 });
     useUiStore.setState({ exportPreferences: { lastUsed, presets: [] } });
     const smaller = {
@@ -154,7 +139,7 @@ describe('useUiStore per-video export settings', () => {
     expect(useUiStore.getState().exportPreferences?.lastUsed).toEqual(lastUsed);
   });
 
-  it('keeps reusable V2 choices across sources while resetting the title and trim range', () => {
+  it('keeps reusable choices across sources while resetting the title and trim range', () => {
     const lastUsed = exportOptions({
       outputFormat: 'webm',
       videoCodec: 'vp9',
@@ -295,6 +280,36 @@ describe('useUiStore per-video export settings', () => {
     expect(useUiStore.getState().previewExportSettings.trimStartSeconds).toBe(0);
     expect(useUiStore.getState().previewExportSettings.trimEndSeconds).toBe(180);
   });
+
+  it.each([undefined, 0, 0.01, 0.999, 1, 1.25])(
+    'can record and queue untrimmed media with duration %s before and after a format change',
+    (duration) => {
+      const source = metadata('short', duration);
+      const defaults = createDefaultSettings(resolve('fake-downloads'));
+      const ui = useUiStore.getState();
+      ui.setLastEditableExportSettings({
+        ...DEFAULT_EXPORT_SETTINGS,
+        trimStartSeconds: 5,
+        trimEndSeconds: 20
+      });
+      ui.initializePreviewExportSettings(source, defaults);
+      const preview = useUiStore.getState().previewExportSettings;
+      const changed = normalizeExportSettings({ ...preview, outputFormat: 'mkv' }, source);
+      for (const exportSettings of [preview, changed]) {
+        expect(exportSettings.trimStartSeconds).toBe(0);
+        expect(exportSettings.trimEndSeconds).toBe(
+          duration != null && duration >= 1 ? 1 : undefined
+        );
+        expect(isTrimActive(exportSettings, duration)).toBe(false);
+        const request = { settings: defaults, metadata: source, exportSettings };
+        expect(requestRules[IPC_CHANNELS.queue.add](request)).toBe(true);
+        expect(requestRules[IPC_CHANNELS.download.start](request)).toBe(true);
+        expect(
+          requestRules[IPC_CHANNELS.history.recordFetch]({ ...request, status: 'fetched' })
+        ).toBe(true);
+      }
+    }
+  );
 
   it('does not clear queue or history targets when clearing preview state', () => {
     useUiStore.getState().setActiveExportTarget({ type: 'queue', itemId: 'queued' });

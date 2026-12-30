@@ -11,7 +11,7 @@ vi.mock('electron', () => ({
       return environment.packaged;
     },
     setLoginItemSettings: vi.fn(),
-    getAppPath: () => join(root, 'out-v2'),
+    getAppPath: () => root,
     getPath: (name: string) => join(root, name)
   }
 }));
@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 describe('opt-in launch at startup', () => {
-  it('registers the absolute V2 launcher with Node on Windows and removes only that entry', async () => {
+  it('registers the absolute development launcher with Node on Windows and removes only that entry', async () => {
     platform('win32');
     await setLaunchAtStartup(true);
     expect(app.setLoginItemSettings).toHaveBeenCalledWith({
@@ -91,7 +91,7 @@ describe('opt-in launch at startup', () => {
   it('refuses an invalid dev launcher instead of registering an empty Electron window', async () => {
     platform('win32');
     vi.stubEnv('COSMO_DEV_NODE', 'node');
-    await expect(setLaunchAtStartup(true)).rejects.toThrow('dev:v2');
+    await expect(setLaunchAtStartup(true)).rejects.toThrow('npm run dev');
     expect(app.setLoginItemSettings).not.toHaveBeenCalled();
   });
 

@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  classifyInput,
-  getSearchShortcut,
-  linkLogo,
-  pastedLink
-} from '@renderer/v2/lib/searchInput';
+import { classifyInput, getSearchShortcut, linkLogo, pastedLink } from '@renderer/lib/searchInput';
 
-describe('V2 URL bar input', () => {
+describe('URL bar input', () => {
   it.each(['song', 'piano lessons', '3.5', 'U2', 'Ludwig van Beethoven', '月光曲'])(
     'recognizes %s as keywords',
     (input) => {

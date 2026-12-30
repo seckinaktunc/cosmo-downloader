@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultSettings } from '@shared/defaults';
 import { useUiStore } from '@renderer/stores/uiStore';
 import { useVideoStore } from '@renderer/stores/videoStore';
+import { retryHistoryLink } from '@renderer/hooks/useMediaLink';
+import { getMetadataAutoFetchKey } from '@renderer/lib/metadataAutoFetch';
 
 describe('switching previews from search', () => {
   afterEach(() => {
@@ -9,6 +11,37 @@ describe('switching previews from search', () => {
     useUiStore.setState(useUiStore.getInitialState(), true);
     useVideoStore.setState(useVideoStore.getInitialState(), true);
   });
+
+  it.each([true, false])(
+    'retries the selected failed URL with current settings (success: %s)',
+    async (success) => {
+      const url = 'https://example.test/retry';
+      const settings = createDefaultSettings('/downloads');
+      settings.cookiesBrowser = 'none';
+      const result = success
+        ? { ok: true, data: { title: 'Recovered', url, requestId: 'new' } }
+        : { ok: false, error: { code: 'PROCESS_FAILED', message: 'Still unavailable' } };
+      const fetchMetadata = vi.fn(async () => ({ result }));
+      vi.stubGlobal('window', { cosmo: { video: { fetchMetadata } } });
+      useVideoStore.getState().setUrl('https://example.test/unrelated');
+      useUiStore.getState().setActiveExportTarget({ type: 'history', entryId: 'failed' });
+      await retryHistoryLink(url, settings);
+      expect(fetchMetadata).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ url, settings, forceRefresh: true })
+      );
+      expect(useVideoStore.getState()).toMatchObject({
+        url,
+        stage: success ? 'ready' : 'failed',
+        fetchKey: getMetadataAutoFetchKey(url, settings),
+        activeRequestId: undefined
+      });
+      expect(useUiStore.getState().activeExportTarget).toEqual(
+        success ? { type: 'preview' } : null
+      );
+      useVideoStore.getState().clear();
+      expect(useVideoStore.getState().fetchKey).toBeUndefined();
+    }
+  );
 
   it('keeps the ready preview associated with its actual fetch log after recording history', async () => {
     const url = 'https://example.test/media';

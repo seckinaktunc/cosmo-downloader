@@ -25,6 +25,24 @@ function messages(settings: AppSettings): typeof en {
       : en;
 }
 
+export async function confirmHistoryRemoval(
+  settings: AppSettings,
+  count: number
+): Promise<boolean> {
+  const { preferences, actions } = messages(settings);
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    title: APP_NAME,
+    message: preferences.retentionTitle,
+    detail: preferences.retentionMessage.replace('{{count}}', String(count)),
+    buttons: [actions.cancel, preferences.retentionConfirm],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  });
+  return response === 1;
+}
+
 export async function allowQueueItem(
   settings: AppSettings,
   items: QueueItem[],

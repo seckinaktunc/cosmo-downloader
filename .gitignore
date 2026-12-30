@@ -18,3 +18,5 @@ out-v2
 resources/bin/*
 !resources/bin/.gitkeep
 .claude
+/plan/
+*.tsbuildinfo
