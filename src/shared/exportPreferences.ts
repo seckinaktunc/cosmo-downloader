@@ -2,9 +2,7 @@ import { DEFAULT_EXPORT_SETTINGS } from './defaults';
 import {
   AUDIO_BITRATE_OPTIONS,
   AUDIO_CODECS,
-  FRAME_RATE_OPTIONS,
   OUTPUT_FORMATS,
-  RESOLUTION_OPTIONS,
   VIDEO_BITRATE_OPTIONS,
   VIDEO_CODECS
 } from './formatOptions';
@@ -35,8 +33,16 @@ export function exportOptions(value: unknown): ExportOptions {
       OUTPUT_FORMATS.find((format) => format === data?.outputFormat) ?? defaults.outputFormat,
     videoCodec: VIDEO_CODECS.find((codec) => codec === data?.videoCodec) ?? defaults.videoCodec,
     audioCodec: AUDIO_CODECS.find((codec) => codec === data?.audioCodec) ?? defaults.audioCodec,
-    resolution: RESOLUTION_OPTIONS.find((size) => size === data?.resolution) ?? defaults.resolution,
-    frameRate: FRAME_RATE_OPTIONS.find((rate) => rate === data?.frameRate) ?? defaults.frameRate,
+    resolution:
+      typeof data?.resolution === 'number' &&
+      Number.isSafeInteger(data.resolution) &&
+      data.resolution > 0
+        ? data.resolution
+        : defaults.resolution,
+    frameRate:
+      typeof data?.frameRate === 'number' && Number.isFinite(data.frameRate) && data.frameRate > 0
+        ? data.frameRate
+        : defaults.frameRate,
     videoBitrate:
       VIDEO_BITRATE_OPTIONS.find((rate) => rate === data?.videoBitrate) ?? defaults.videoBitrate,
     audioBitrate:

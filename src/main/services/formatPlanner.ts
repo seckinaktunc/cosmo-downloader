@@ -1,5 +1,6 @@
 import type { ExportSettings, OutputFormat, VideoFormat, VideoMetadata } from '../../shared/types';
 import { isAudioOnlyFormat } from '../../shared/formatOptions';
+import { selectVideoStreams } from '../../shared/sourceFormats';
 
 export type ProcessingStrategy = 'direct' | 'remux' | 'transcode';
 
@@ -101,17 +102,6 @@ function compatibleWithMov(format: VideoFormat): boolean {
   return videoOk && audioOk;
 }
 
-function findBestFormat(
-  metadata: VideoMetadata,
-  settings: ExportSettings
-): VideoFormat | undefined {
-  const maxHeight = settings.resolution === 'auto' ? Infinity : settings.resolution;
-  return [...metadata.formats]
-    .filter((format) => format.height == null || format.height <= maxHeight)
-    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0))
-    .find((format) => format.videoCodec !== 'none');
-}
-
 function requiresCodecConversion(
   format: VideoFormat | undefined,
   settings: ExportSettings
@@ -128,23 +118,32 @@ function requiresCodecConversion(
   return videoNeedsConversion || audioNeedsConversion;
 }
 
-function makeFormatSelector(settings: ExportSettings): string {
+function makeFormatSelector(
+  settings: ExportSettings,
+  { exactHeight, rateMode }: ReturnType<typeof selectVideoStreams>
+): string {
   if (isAudioOnlyFormat(settings.outputFormat)) {
     return 'bestaudio/best';
   }
 
-  const heightFilter = settings.resolution === 'auto' ? '' : `[height<=${settings.resolution}]`;
-  return `bestvideo${heightFilter}+bestaudio/best${heightFilter}/best`;
+  const height =
+    settings.resolution === 'auto'
+      ? ''
+      : `[height${exactHeight ? '=' : '<='}${settings.resolution}]`;
+  const filter = height + (rateMode === 'source' ? `[fps=${settings.frameRate}]` : '');
+  const fallback = exactHeight || rateMode === 'source' ? `bestvideo${filter}` : 'best';
+  return `bestvideo${filter}+bestaudio/best${filter}/${fallback}`;
 }
 
 export function createDownloadPlan(
   metadata: VideoMetadata,
   settings: ExportSettings
 ): DownloadPlan {
-  const bestFormat = findBestFormat(metadata, settings);
+  const streams = selectVideoStreams(metadata, settings);
+  const formatSelector = makeFormatSelector(settings, streams);
+  const bestFormat = streams.formats.sort((a, b) => (b.height ?? 0) - (a.height ?? 0))[0];
   const codecConversion = requiresCodecConversion(bestFormat, settings);
   const audioOnly = isAudioOnlyFormat(settings.outputFormat);
-  const frameRateConversion = settings.frameRate !== 'auto';
   const bitrateConversion = settings.audioBitrate !== 'auto' || settings.videoBitrate !== 'auto';
   const webmCodecMismatch =
     settings.outputFormat === 'webm' && bestFormat != null && !compatibleWithWebm(bestFormat);
@@ -156,7 +155,7 @@ export function createDownloadPlan(
   if (
     audioOnly ||
     codecConversion ||
-    frameRateConversion ||
+    streams.rateMode === 'convert' ||
     bitrateConversion ||
     webmCodecMismatch ||
     mp4CodecMismatch ||
@@ -164,7 +163,7 @@ export function createDownloadPlan(
   ) {
     return {
       strategy: 'transcode',
-      formatSelector: makeFormatSelector(settings),
+      formatSelector,
       targetExtension: settings.outputFormat,
       needsFfmpegTranscode: true,
       selectedHeight: settings.resolution === 'auto' ? undefined : settings.resolution
@@ -174,7 +173,7 @@ export function createDownloadPlan(
   if (bestFormat && containerMatches(bestFormat, settings.outputFormat)) {
     return {
       strategy: 'direct',
-      formatSelector: makeFormatSelector(settings),
+      formatSelector,
       targetExtension: settings.outputFormat,
       needsFfmpegTranscode: false,
       ytdlpMergeFormat: settings.outputFormat,
@@ -184,7 +183,7 @@ export function createDownloadPlan(
 
   return {
     strategy: 'remux',
-    formatSelector: makeFormatSelector(settings),
+    formatSelector,
     targetExtension: settings.outputFormat,
     needsFfmpegTranscode: false,
     ytdlpMergeFormat: settings.outputFormat,

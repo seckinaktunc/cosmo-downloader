@@ -1,4 +1,5 @@
 import { isAudioOnlyFormat } from '../../../../shared/formatOptions';
+import { selectVideoStreams } from '../../../../shared/sourceFormats';
 import { normalizeTrimRange } from '../../../../shared/trim';
 import type {
   DownloadHistoryEntry,
@@ -19,9 +20,10 @@ function streamSize(format?: VideoFormat): number | undefined {
 }
 
 export function estimateFileSize(
-  { formats = [], duration }: VideoMetadata,
+  metadata: VideoMetadata,
   settings: ExportSettings
 ): number | undefined {
+  const { formats = [], duration } = metadata;
   // PCM size depends on the source sample rate and channel count, which we don't store.
   if (settings.outputFormat === 'wav') return undefined;
 
@@ -52,12 +54,9 @@ export function estimateFileSize(
     return (settings.videoBitrate * 1_000_000 * seconds) / 8 + (audioBytes ?? 0);
   }
 
-  const maxHeight = settings.resolution === 'auto' ? Infinity : settings.resolution;
-  const video = formats
-    .filter((format) => format.videoCodec !== 'none' && (format.height ?? 0) <= maxHeight)
-    .sort(
-      (a, b) => (b.height ?? 0) - (a.height ?? 0) || (streamSize(b) ?? 0) - (streamSize(a) ?? 0)
-    )[0];
+  const video = selectVideoStreams(metadata, settings).formats.sort(
+    (a, b) => (b.height ?? 0) - (a.height ?? 0) || (streamSize(b) ?? 0) - (streamSize(a) ?? 0)
+  )[0];
   const videoSize = streamSize(video);
   if (!videoSize) return undefined;
 
