@@ -6,18 +6,18 @@ type ExpandedWindowState = {
   height: number;
   minimumSize: number[];
   maximumSize: number[];
+  resizable: boolean;
   maximizable: boolean;
   fullScreenable: boolean;
   maximized: boolean;
   fullScreen: boolean;
 };
 
-const COMPACT_WINDOW_WIDTH = 800;
+const COMPACT_WINDOW_WIDTH = 864;
 
 export class CompactWindowController {
   private contentHeight: number | null = null;
   private expandedState: ExpandedWindowState | null = null;
-  private needsCompactWidth = false;
 
   constructor(private readonly window: BrowserWindow) {
     window.on('enter-full-screen', () => {
@@ -58,12 +58,12 @@ export class CompactWindowController {
         height: this.window.getNormalBounds().height,
         minimumSize: this.window.getMinimumSize(),
         maximumSize: this.window.getMaximumSize(),
+        resizable: this.window.isResizable(),
         maximizable: this.window.isMaximizable(),
         fullScreenable: this.window.isFullScreenable(),
         maximized: this.window.isMaximized(),
         fullScreen: this.window.isFullScreen()
       };
-      this.needsCompactWidth = true;
     }
 
     this.contentHeight = Math.ceil(request.contentHeight);
@@ -100,35 +100,31 @@ export class CompactWindowController {
 
     const [outerWidth, outerHeight] = this.window.getSize();
     const [contentWidth, currentHeight] = this.window.getContentSize();
-    const targetWidth = this.needsCompactWidth
-      ? COMPACT_WINDOW_WIDTH - (outerWidth - contentWidth)
-      : contentWidth;
+    const targetWidth = COMPACT_WINDOW_WIDTH - (outerWidth - contentWidth);
     const targetHeight = height + outerHeight - currentHeight;
     if (
-      contentWidth === targetWidth &&
+      outerWidth === COMPACT_WINDOW_WIDTH &&
       currentHeight === height &&
-      this.window.getMinimumSize()[0] === COMPACT_WINDOW_WIDTH &&
-      this.window.getMinimumSize()[1] === targetHeight &&
-      this.window.getMaximumSize()[1] === targetHeight
+      !this.window.isResizable()
     ) {
       return;
     }
 
     // Constraints use outer bounds; the measured height is the renderer's client area.
     this.window.setMinimumSize(COMPACT_WINDOW_WIDTH, 1);
-    this.window.setMaximumSize(previous.maximumSize[0], targetHeight);
+    this.window.setMaximumSize(COMPACT_WINDOW_WIDTH, targetHeight);
     this.window.setMinimumSize(COMPACT_WINDOW_WIDTH, targetHeight);
-    this.needsCompactWidth = false;
     this.window.setContentSize(targetWidth, height);
+    this.window.setResizable(false);
   }
 
   private restoreExpandedWindow(): void {
     const previous = this.expandedState;
     this.contentHeight = null;
     this.expandedState = null;
-    this.needsCompactWidth = false;
     if (!previous) return;
 
+    this.window.setResizable(previous.resizable);
     this.window.setMaximumSize(previous.maximumSize[0], previous.maximumSize[1]);
     this.window.setMinimumSize(previous.minimumSize[0], previous.minimumSize[1]);
     this.window.setFullScreenable(previous.fullScreenable);

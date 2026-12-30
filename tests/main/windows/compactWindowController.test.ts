@@ -10,6 +10,7 @@ class TestWindow extends EventEmitter {
   frameHeight = 8;
   minimum = [1180, 825];
   maximum = [0, 0];
+  resizable = true;
   maximizable = true;
   fullScreenable = true;
   maximized = false;
@@ -21,6 +22,10 @@ class TestWindow extends EventEmitter {
   getMaximumSize = vi.fn(() => [...this.maximum]);
   getSize = vi.fn(() => [this.width, this.height]);
   getContentSize = vi.fn(() => [this.width - 16, this.height - this.frameHeight]);
+  isResizable = vi.fn(() => this.resizable);
+  setResizable = vi.fn((enabled: boolean) => {
+    this.resizable = enabled;
+  });
   isMaximizable = vi.fn(() => this.maximizable);
   isFullScreenable = vi.fn(() => this.fullScreenable);
   isMaximized = vi.fn(() => this.maximized);
@@ -71,14 +76,15 @@ function setup(): { window: TestWindow; controller: CompactWindowController } {
 }
 
 describe('CompactWindowController', () => {
-  it('fits the client area exactly and locks its height while keeping width resizable', () => {
+  it('locks both axes and disables native resizing in compact mode', () => {
     const { window, controller } = setup();
     controller.setCompactMode({ enabled: true, contentHeight: 160 });
 
-    expect(window.getSize()[0]).toBe(800);
-    expect(window.getContentSize()).toEqual([784, 160]);
-    expect(window.minimum).toEqual([800, 168]);
-    expect(window.maximum).toEqual([0, 168]);
+    expect(window.getSize()[0]).toBe(864);
+    expect(window.getContentSize()).toEqual([848, 160]);
+    expect(window.minimum).toEqual([864, 168]);
+    expect(window.maximum).toEqual(window.minimum);
+    expect(window.resizable).toBe(false);
     expect(window.maximizable).toBe(false);
     expect(window.fullScreenable).toBe(false);
   });
@@ -94,20 +100,26 @@ describe('CompactWindowController', () => {
     expect(window.getSize()).toEqual([1180, 825]);
     expect(window.minimum).toEqual([1180, 825]);
     expect(window.maximum).toEqual([0, 0]);
+    expect(window.resizable).toBe(true);
     expect(window.maximizable).toBe(true);
     expect(window.fullScreenable).toBe(true);
     expect(controller.enabled).toBe(false);
   });
 
-  it('keeps a user-adjusted compact width when the content height changes', () => {
+  it('only fits new content measurements and preserves an initially fixed window', () => {
     const { window, controller } = setup();
+    window.resizable = false;
     controller.setCompactMode({ enabled: true, contentHeight: 64 });
-    window.width = 940;
+    controller.setCompactMode({ enabled: true, contentHeight: 64 });
+    expect(window.setContentSize).toHaveBeenCalledTimes(1);
     controller.setCompactMode({ enabled: true, contentHeight: 80 });
-    expect(window.getSize()).toEqual([940, 88]);
-    expect(window.minimum).toEqual([800, 88]);
+    expect(window.getSize()).toEqual([864, 88]);
+    expect(window.minimum).toEqual([864, 88]);
+    expect(window.maximum).toEqual(window.minimum);
+    expect(window.resizable).toBe(false);
     controller.setCompactMode({ enabled: false });
     expect(window.getSize()).toEqual([1180, 825]);
+    expect(window.resizable).toBe(false);
   });
 
   it('leaves maximized mode and restores it when expanded again', () => {
