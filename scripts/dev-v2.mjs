@@ -17,6 +17,7 @@ writeFileSync(
 const env = {
   ...process.env,
   COSMO_UI: 'v2',
+  COSMO_DEV_NODE: process.execPath,
   COSMO_DEV_RESOURCES: resolve(root, 'resources'),
   ELECTRON_ENTRY: outputDirectory
 };
