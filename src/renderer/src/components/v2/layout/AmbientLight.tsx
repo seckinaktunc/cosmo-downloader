@@ -4,6 +4,9 @@ import { useSummaryMedia } from '@renderer/v2/useSummaryMedia';
 async function loadThumbnail(src: string): Promise<HTMLImageElement | undefined> {
   const image = new Image();
   image.alt = '';
+  // Blur a small surface before enlarging it to cover the window.
+  image.className =
+    'absolute inset-0 m-auto size-[32%] scale-400 object-cover object-bottom-left mix-blend-plus-lighter blur-[clamp(16px,2.5vw,72px)] saturate-160 data-leaving:opacity-0 motion-safe:transition-opacity motion-safe:duration-650 motion-safe:ease-in-out motion-safe:starting:opacity-0';
   image.src = src;
   try {
     await image.decode();
@@ -14,21 +17,10 @@ async function loadThumbnail(src: string): Promise<HTMLImageElement | undefined>
 }
 
 async function crossfade(layer: HTMLDivElement, image?: HTMLImageElement): Promise<void> {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    layer.replaceChildren(...(image ? [image] : []));
-    return;
-  }
-
-  const timing = { duration: 650, easing: 'ease-in-out' };
   const previous = layer.firstElementChild;
-  const fades: Animation[] = [];
-  if (image) {
-    layer.append(image);
-    fades.push(image.animate([{ opacity: 0 }, { opacity: 1 }], timing));
-  }
-  if (previous) {
-    fades.push(previous.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, fill: 'forwards' }));
-  }
+  previous?.setAttribute('data-leaving', '');
+  if (image) layer.append(image);
+  const fades = layer.getAnimations({ subtree: true });
   await Promise.allSettled(fades.map((fade) => fade.finished));
   previous?.remove();
 }
@@ -68,7 +60,7 @@ export function AmbientLight({ enabled }: { enabled: boolean }): React.JSX.Eleme
       ref={container}
       aria-hidden="true"
       data-slot="ambient-light"
-      className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+      className="pointer-events-none fixed inset-0 -z-10 overflow-hidden opacity-(--ambient-opacity) mask-radial-[105%_110%] mask-radial-at-bottom-left mask-radial-to-98%"
     />
   );
 }
