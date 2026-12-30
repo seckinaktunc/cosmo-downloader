@@ -1,12 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { shell } from 'electron';
+import { shell, webContents } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppSettings,
   DownloadProgress,
   ExportSettings,
+  HistoryVisibility,
   QueueItem,
   VideoMetadata
 } from '@shared/types';
@@ -25,7 +26,7 @@ vi.mock('electron', () => ({
     openPath: vi.fn().mockResolvedValue('')
   },
   webContents: {
-    getAllWebContents: () => []
+    getAllWebContents: vi.fn(() => [])
   }
 }));
 
@@ -88,14 +89,18 @@ function queueItem(id: string): QueueItem {
   };
 }
 
-function createHistoryService(getLimit: () => number = () => Number.POSITIVE_INFINITY): {
+function createHistoryService(
+  getLimit: () => number = () => Number.POSITIVE_INFINITY,
+  getVisibility?: () => HistoryVisibility,
+  canRecord?: () => boolean
+): {
   service: HistoryService;
   filePath: string;
 } {
   const directory = mkdtempSync(join(tmpdir(), 'cosmo-history-'));
   tempDirs.push(directory);
   const filePath = join(directory, 'history.json');
-  const service = new HistoryService(filePath, getLimit);
+  const service = new HistoryService(filePath, getLimit, getVisibility, canRecord);
   services.push(service);
   return { service, filePath };
 }
@@ -112,6 +117,85 @@ afterEach(async () => {
 });
 
 describe('HistoryService', () => {
+  it('stops recording fetches and downloads without deleting previous entries', async () => {
+    let enabled = true;
+    const { service, filePath } = createHistoryService(undefined, undefined, () => enabled);
+    const previous = service.recordFetch({
+      metadata: metadata('existing'),
+      exportSettings,
+      settings,
+      status: 'fetched'
+    });
+    enabled = false;
+    service.recordFetch({
+      metadata: metadata('private'),
+      exportSettings,
+      settings,
+      status: 'fetched'
+    });
+    const started = service.addStarted({ ...queueItem('private'), historyEntryId: previous.id });
+    await service.update(started.id, 'completed', { outputPath: 'private.mp4' });
+    expect(service.get()).toEqual([previous]);
+    expect(previous.status).toBe('fetched');
+    await service.dispose();
+    expect(new HistoryService(filePath).get().map((e) => e.id)).toEqual([previous.id]);
+  });
+
+  it('expires only old finished history and keeps work in progress', () => {
+    const { service } = createHistoryService();
+    const active = service.addStarted(queueItem('active'));
+    const previous = service.recordFetch({
+      metadata: metadata('older'),
+      exportSettings,
+      settings,
+      status: 'fetched'
+    });
+    previous.createdAt = '2026-01-01T00:00:00Z';
+    active.createdAt = previous.createdAt;
+    const recent = service.recordFetch({
+      metadata: metadata('new'),
+      exportSettings,
+      settings,
+      status: 'fetched'
+    });
+    recent.createdAt = '2026-01-29T00:00:00Z';
+    const time = Date.parse('2026-02-01T00:00:00Z');
+    service.expire(0, time);
+    expect(service.get()).toHaveLength(3);
+    service.expire(7, time);
+    expect(service.get()).toEqual([recent, active]);
+  });
+
+  it('preserves a playlist in history when a child starts and after reloading', async () => {
+    const { service, filePath } = createHistoryService();
+    const playlist = { entries: [{ id: '1', url: 'https://example.com/child', title: 'One' }] };
+    const parent = service.recordFetch({
+      metadata: { ...metadata('collection'), playlist },
+      exportSettings,
+      settings,
+      status: 'fetched',
+      logPath: '/logs/collection.log'
+    });
+    expect(service.findReusableFetchedByRequestId(parent.metadata.requestId)).toBeUndefined();
+    const downloader = { isActive: vi.fn(() => false), start: vi.fn() };
+    expect(await service.startDownload({} as never, downloader, parent.id)).toMatchObject({
+      ok: false
+    });
+    expect(downloader.start).not.toHaveBeenCalled();
+    const child = service.addStarted({ ...queueItem('child'), historyEntryId: parent.id });
+    expect(child.id).not.toBe(parent.id);
+    await service.dispose();
+    const reloaded = new HistoryService(filePath);
+    services.push(reloaded);
+    expect(reloaded.get()).toHaveLength(2);
+    expect(reloaded.find(parent.id)).toMatchObject({
+      logPath: '/logs/collection.log',
+      status: 'fetched',
+      metadata: { playlist }
+    });
+    expect(reloaded.find(child.id)?.status).toBe('started');
+  });
+
   it('looks up the on-disk size of a completed download by history ID', async () => {
     const { service, filePath } = createHistoryService();
     const entry = service.addStarted(queueItem('size'));
@@ -180,6 +264,58 @@ describe('HistoryService', () => {
     expect(
       service.list({ offset: 1, limit: 1, includeEntryId: two.id }).selectedEntry
     ).toBeUndefined();
+  });
+
+  it('filters before paging and keeps all records available when visibility changes', async () => {
+    const visibility = { downloaded: false, fetched: false, failed: false, cancelled: false };
+    const { service } = createHistoryService(undefined, () => visibility);
+    const started = service.addStarted(queueItem('active'));
+    const completed = service.addStarted(queueItem('completed'));
+    await service.update(completed.id, 'completed', {});
+    for (const status of ['failed', 'cancelled', 'fetched', 'fetch_failed'] as const) {
+      const entry = service.addStarted(queueItem(status));
+      await service.update(entry.id, status, {});
+    }
+
+    expect(service.list({ offset: 0, limit: 1, includeEntryId: completed.id })).toEqual({
+      totalCount: 1,
+      storedCount: 6,
+      entries: [started]
+    });
+    visibility.failed = true;
+    expect(service.list({ offset: 0, limit: 1 }).entries[0].status).toBe('fetch_failed');
+    expect(service.list({ offset: 1, limit: 1 }).entries[0].status).toBe('failed');
+    expect(service.list({ offset: 2, limit: 1 }).entries).toEqual([started]);
+    visibility.cancelled = true;
+    visibility.fetched = true;
+    visibility.downloaded = true;
+    expect(service.list({ offset: 0, limit: 10 }).entries).toEqual(service.get());
+    expect(service.get()).toHaveLength(6);
+    visibility.downloaded = false;
+    service.clear();
+    expect(service.get()).toHaveLength(0);
+  });
+
+  it('broadcasts visible counts on live status updates and filter changes', async () => {
+    const send = vi.fn();
+    const contents = { isDestroyed: () => false, send } as unknown as Electron.WebContents;
+    vi.mocked(webContents.getAllWebContents).mockReturnValue([contents]);
+    try {
+      const visibility = { downloaded: false, fetched: true, failed: true, cancelled: false };
+      const { service } = createHistoryService(undefined, () => visibility);
+      const entry = service.addStarted(queueItem('active'));
+      expect(send).toHaveBeenLastCalledWith('history:changed', { totalCount: 1 });
+      await service.update(entry.id, 'completed', {});
+      expect(send).toHaveBeenLastCalledWith('history:changed', { totalCount: 0 });
+      visibility.downloaded = true;
+      service.refreshVisibility();
+      expect(send).toHaveBeenLastCalledWith('history:changed', {
+        totalCount: 1,
+        visibilityChanged: true
+      });
+    } finally {
+      vi.mocked(webContents.getAllWebContents).mockReturnValue([]);
+    }
   });
 
   it('removes many selected entries in one update', () => {

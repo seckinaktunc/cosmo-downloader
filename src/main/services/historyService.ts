@@ -9,6 +9,7 @@ import type {
   HistoryChangedEvent,
   HistoryListRequest,
   HistoryListResult,
+  HistoryVisibility,
   DownloadHistoryStatus,
   ExportSettings,
   IpcResult,
@@ -19,7 +20,8 @@ import { IPC_CHANNELS } from '../../shared/ipc';
 import { mergeExportSettings } from '../../shared/defaults';
 import {
   canStartHistoryDirectDownload,
-  isHistoryEntryEditable
+  isHistoryEntryEditable,
+  isHistoryEntryVisible
 } from '../../shared/historyEntryCapabilities';
 import { BufferedJsonFile, loadJsonFileState } from '../utils/jsonFileState';
 import { fail, ok } from '../utils/ipcResult';
@@ -110,7 +112,9 @@ export class HistoryService {
 
   constructor(
     private readonly filePath: string = join(app.getPath('userData'), HISTORY_FILE),
-    private readonly getHistoryLimitItems: () => number = () => Number.POSITIVE_INFINITY
+    private readonly getHistoryLimitItems: () => number = () => Number.POSITIVE_INFINITY,
+    readonly getVisibility?: () => HistoryVisibility | undefined,
+    private readonly canRecord: () => boolean = () => true
   ) {
     const loaded = loadEntries(filePath);
     this.entries = loaded.value.entries;
@@ -127,27 +131,39 @@ export class HistoryService {
     return [...this.entries].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  private visibleEntries(entries: DownloadHistoryEntry[]): DownloadHistoryEntry[] {
+    const visibility = this.getVisibility?.();
+    if (!visibility || Object.values(visibility).every(Boolean)) return entries;
+    return entries.filter((entry) => isHistoryEntryVisible(entry.status, visibility));
+  }
+
+  refreshVisibility(): void {
+    this.broadcast(true);
+  }
+
   list(request: HistoryListRequest): HistoryListResult {
     const offset = Math.max(0, Math.trunc(request.offset));
     const limit = Math.max(0, Math.trunc(request.limit));
-    const entries = this.get();
+    const entries = this.visibleEntries(this.get());
     const page = entries.slice(offset, offset + limit);
     const selectedEntry =
       request.includeEntryId && !page.some((item) => item.id === request.includeEntryId)
-        ? this.find(request.includeEntryId)
+        ? entries.find((entry) => entry.id === request.includeEntryId)
         : undefined;
 
     return {
       entries: page,
       ...(selectedEntry && { selectedEntry }),
+      ...(entries.length !== this.entries.length && { storedCount: this.entries.length }),
       totalCount: entries.length
     };
   }
 
   addStarted(item: QueueItem): DownloadHistoryEntry {
-    if (item.historyEntryId) {
+    if (this.canRecord() && item.historyEntryId) {
       const reusableEntry = this.entries.find(
-        (entry) => entry.id === item.historyEntryId && entry.status === 'fetched'
+        (entry) =>
+          entry.id === item.historyEntryId && entry.status === 'fetched' && !entry.metadata.playlist
       );
       if (reusableEntry) {
         Object.assign(reusableEntry, {
@@ -178,6 +194,7 @@ export class HistoryService {
       updatedAt: timestamp
     };
 
+    if (!this.canRecord()) return entry;
     this.entries = [entry, ...this.entries];
     this.writeTrimmedAndBroadcast();
     return entry;
@@ -197,6 +214,7 @@ export class HistoryService {
       error: request.error
     };
 
+    if (!this.canRecord()) return entry;
     this.entries = [entry, ...this.entries];
     this.writeTrimmedAndBroadcast();
     return entry;
@@ -247,6 +265,10 @@ export class HistoryService {
     const entry = this.entries.find((candidate) => candidate.id === entryId);
     if (!entry) {
       return fail('NOT_FOUND', 'History entry not found.');
+    }
+
+    if (entry.metadata.playlist) {
+      return fail('VALIDATION_ERROR', 'Add playlist items to the queue before downloading.');
     }
 
     if (!canStartHistoryDirectDownload(entry.status)) {
@@ -322,7 +344,10 @@ export class HistoryService {
 
   findReusableFetchedByRequestId(requestId: string): DownloadHistoryEntry | undefined {
     return this.entries.find(
-      (entry) => entry.status === 'fetched' && entry.metadata.requestId === requestId
+      (entry) =>
+        entry.status === 'fetched' &&
+        !entry.metadata.playlist &&
+        entry.metadata.requestId === requestId
     );
   }
 
@@ -377,6 +402,18 @@ export class HistoryService {
 
     clipboard.writeText(url);
     return true;
+  }
+
+  expire(days: number, time = Date.now()): void {
+    if (!Number.isFinite(days) || days <= 0) return;
+    const cutoff = time - days * 86400000;
+    const remaining = this.entries.filter(
+      (entry) => entry.status === 'started' || !(Date.parse(entry.createdAt) < cutoff)
+    );
+    if (remaining.length !== this.entries.length) {
+      this.entries = remaining;
+      this.writeAndBroadcast();
+    }
   }
 
   enforceLimit(): boolean {
@@ -444,8 +481,11 @@ export class HistoryService {
     await this.persistence.flushNow();
   }
 
-  private broadcast(): void {
-    const event: HistoryChangedEvent = { totalCount: this.entries.length };
+  private broadcast(visibilityChanged = false): void {
+    const event: HistoryChangedEvent = {
+      totalCount: this.visibleEntries(this.entries).length,
+      ...(visibilityChanged && { visibilityChanged })
+    };
     for (const contents of webContents.getAllWebContents()) {
       if (!contents.isDestroyed()) {
         contents.send(IPC_CHANNELS.history.changed, event);

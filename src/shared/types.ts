@@ -439,11 +439,13 @@ export type HistoryListRequest = {
 export type HistoryListResult = {
   entries: DownloadHistoryEntry[];
   totalCount: number;
+  storedCount?: number;
   selectedEntry?: DownloadHistoryEntry;
 };
 
 export type HistoryChangedEvent = {
   totalCount: number;
+  visibilityChanged?: boolean;
 };
 
 export type RecordFetchHistoryRequest = {
