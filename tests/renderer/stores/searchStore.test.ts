@@ -196,6 +196,32 @@ describe('V2 search', () => {
     expect(api.online).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['focus', 'submit'] as const)(
+    'refreshes hidden history matches on %s without repeating the online search',
+    async (reopen) => {
+      const match: LocalSearchResults = {
+        ...local,
+        history: {
+          items: [{ ...page('piano').items[0], source: 'history', status: 'fetched' }],
+          hasMore: false
+        }
+      };
+      api.local.mockResolvedValue(ok(match));
+      state().edit('piano');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(state().local).toBe(match);
+      state().dismiss();
+      api.local.mockClear().mockResolvedValue(ok(local));
+      await state().refreshLocal();
+      expect(api.local).not.toHaveBeenCalled();
+      state()[reopen]();
+      expect(state().local).toBeNull();
+      await vi.advanceTimersByTimeAsync(600);
+      expect(state().local).toBe(local);
+      expect(api.online).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('retains results on failure and retries the same page without repeating ids', async () => {
     state().edit('jazz');
     await vi.advanceTimersByTimeAsync(600);

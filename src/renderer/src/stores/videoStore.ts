@@ -30,6 +30,7 @@ type VideoState = {
   error?: string;
   activeRequestId?: string;
   activeFetchLog: MetadataFetchLifecycleEvent | null;
+  consumedPreviewId?: string;
   isSubscribed: boolean;
   setUrl: (url: string) => void;
   clear: () => void;
@@ -153,12 +154,15 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         : get().activeFetchLog;
 
     if (fetchResult.ok) {
-      useUiStore.getState().initializePreviewExportSettings(fetchResult.data, settings);
+      const metadata = resolvedFetchLog
+        ? { ...fetchResult.data, fetchLogPath: resolvedFetchLog.logPath }
+        : fetchResult.data;
+      useUiStore.getState().initializePreviewExportSettings(metadata, settings);
       const resolvedExportSettings = useUiStore.getState().previewExportSettings;
       const recordResult =
-        responseLogPath != null
+        responseLogPath != null && settings.recordHistory !== false
           ? await window.cosmo.history.recordFetch({
-              metadata: fetchResult.data,
+              metadata,
               exportSettings: resolvedExportSettings,
               settings,
               status: 'fetched',
@@ -169,7 +173,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       if (get().activeRequestId !== requestId) return;
       useDownloadStore.getState().resetForNewPreview();
       set({
-        metadata: fetchResult.data,
+        metadata,
         stage: 'ready',
         error: undefined,
         activeRequestId: undefined,
@@ -184,7 +188,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     }
 
     const recordResult =
-      responseLogPath != null
+      responseLogPath != null && settings.recordHistory !== false
         ? await window.cosmo.history.recordFetch({
             metadata: createFailedFetchMetadata(requestId, validation.normalized),
             exportSettings: useUiStore.getState().previewExportSettings,
@@ -200,7 +204,10 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       stage: 'failed',
       error: fetchResult.error.message,
       activeRequestId: undefined,
-      activeFetchLog: recordResult == null || recordResult.ok ? null : resolvedFetchLog
+      activeFetchLog:
+        settings.recordHistory === false || (recordResult && !recordResult.ok)
+          ? resolvedFetchLog
+          : null
     });
   },
 

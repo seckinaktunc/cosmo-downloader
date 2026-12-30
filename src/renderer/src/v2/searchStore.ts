@@ -14,6 +14,7 @@ import {
   type SearchSettings
 } from '../../../shared/search';
 import { classifyInput } from './lib/searchInput';
+import { useSettingsStore } from '../stores/settingsStore';
 
 type SearchState = {
   settings: SearchSettings;
@@ -193,7 +194,7 @@ export const useSearchStore = create<SearchState>((set, get) => {
       } else if (get().query !== query) {
         start(query, true);
       } else {
-        set({ open: true });
+        get().focus();
         if (!offset || get().error) void online();
       }
       get().remember();
@@ -201,10 +202,13 @@ export const useSearchStore = create<SearchState>((set, get) => {
 
     remember: () => {
       const { query, settings } = get();
-      if (!query) return;
+      const preferences = useSettingsStore.getState().settings;
+      if (!query || preferences?.rememberRecentSearches === false) return;
       const next = { query, provider: getSearchProvider(settings) };
       const others = settings.recent.filter((item) => !sameSearch(item, next));
-      updateSettings({ recent: [next, ...others].slice(0, MAX_RECENT_SEARCHES) });
+      updateSettings({
+        recent: [next, ...others].slice(0, preferences?.maxRecentSearches ?? MAX_RECENT_SEARCHES)
+      });
     },
 
     removeRecent: (recent) => {
@@ -225,7 +229,12 @@ export const useSearchStore = create<SearchState>((set, get) => {
 
     refreshLocal: async () => {
       const { open, query, settings, online } = get();
-      if (!open || !query) return;
+      if (!query) return;
+      if (!open) {
+        // History or Queue changed while dismissed. Avoid flashing stale matches on reopen.
+        if (get().local) set({ local: null, localQuery: '' });
+        return;
+      }
       const revision = ++localRevision;
       try {
         const result = await window.cosmo.search.local({

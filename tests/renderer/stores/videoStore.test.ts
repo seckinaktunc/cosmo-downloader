@@ -10,6 +10,33 @@ describe('switching previews from search', () => {
     useVideoStore.setState(useVideoStore.getInitialState(), true);
   });
 
+  it('keeps the ready preview associated with its actual fetch log after recording history', async () => {
+    const url = 'https://example.test/media';
+    const logPath = '/logs/earlier-prefetch.log';
+    const recordFetch = vi.fn(async () => ({ ok: true, data: null }));
+    vi.stubGlobal('window', {
+      cosmo: {
+        video: {
+          fetchMetadata: async ({ requestId }: { requestId: string }) => ({
+            result: { ok: true, data: { title: 'Preview', url, requestId } },
+            logPath
+          })
+        },
+        history: { recordFetch }
+      }
+    });
+    const video = useVideoStore.getState();
+    video.setUrl(url);
+    await video.fetchMetadata(createDefaultSettings('/downloads'));
+    const current = useVideoStore.getState();
+    expect(current.metadata?.fetchLogPath).toBe(logPath);
+    expect(recordFetch).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: current.metadata, logPath })
+    );
+    video.clear();
+    expect(useVideoStore.getState().metadata).toBeNull();
+  });
+
   it.each([true, false])(
     'discards a late history write after selecting a saved item (fetch succeeded: %s)',
     async (success) => {
