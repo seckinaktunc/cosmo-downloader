@@ -1,0 +1,185 @@
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDefaultSettings, DEFAULT_EXPORT_SETTINGS } from '@shared/defaults';
+import type { QueueItem, VideoMetadata } from '@shared/types';
+import { useHistoryStore } from '@renderer/stores/historyStore';
+import { useQueueStore } from '@renderer/stores/queueStore';
+import { useSettingsStore } from '@renderer/stores/settingsStore';
+import { matchingQueueItem, usePlaylistQueue } from '@renderer/v2/playlistQueue';
+
+const settings = createDefaultSettings('/downloads');
+const track: VideoMetadata = {
+  requestId: 'song',
+  title: 'Song',
+  url: 'https://youtu.be/abcdefg1234',
+  containers: [],
+  videoCodecs: [],
+  audioCodecs: [],
+  fpsOptions: [],
+  formats: []
+};
+const queued: QueueItem = {
+  id: 'first',
+  metadata: track,
+  exportSettings: DEFAULT_EXPORT_SETTINGS,
+  settings,
+  status: 'pending',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z'
+};
+const playlist: VideoMetadata = {
+  ...track,
+  requestId: 'playlist',
+  title: 'Playlist',
+  url: 'https://www.youtube.com/playlist?list=PL',
+  playlist: {
+    entries: [
+      { id: '1', title: 'Song', url: 'https://music.youtube.com/watch?v=abcdefg1234&list=PL' },
+      { id: '2', title: 'Next', url: 'https://example.com/next' },
+      { id: '3', title: 'Private', url: '', unavailable: true }
+    ]
+  }
+};
+
+describe('matchingQueueItem', () => {
+  it('only matches retained completed items when explicitly selected', () => {
+    const retained = { ...queued, id: 'done', status: 'completed' as const };
+    expect(matchingQueueItem([retained], track)).toBeUndefined();
+    expect(matchingQueueItem([retained, queued], track)).toBe(queued);
+    expect(matchingQueueItem([retained, queued], track, retained.id)).toBe(retained);
+  });
+
+  it('prefers the selected duplicate, then the request ID, then the video URL', () => {
+    const duplicate = { ...queued, id: 'second', metadata: { ...track, requestId: 'refetched' } };
+    const items = [queued, duplicate];
+    expect(matchingQueueItem(items, track, duplicate.id)).toBe(duplicate);
+    expect(matchingQueueItem(items, duplicate.metadata, 'removed')).toBe(duplicate);
+    expect(matchingQueueItem(items, { ...track, requestId: 'fresh' })).toBe(queued);
+  });
+});
+
+describe('playlist queue', () => {
+  const addPlaylist = vi.fn<ReturnType<typeof useQueueStore.getState>['addPlaylist']>();
+  const start = vi.fn(async () => {});
+  const resume = vi.fn(async () => {});
+
+  beforeEach(() => {
+    useSettingsStore.setState({ settings });
+    useHistoryStore.setState({ flushExportSettingsSaves: vi.fn(async () => {}) });
+    useQueueStore.setState({
+      items: [queued],
+      paused: false,
+      addPlaylist,
+      start,
+      resume,
+      flushExportSettingsSaves: vi.fn(async () => {})
+    });
+  });
+
+  afterEach(() => {
+    usePlaylistQueue.setState(usePlaylistQueue.getInitialState(), true);
+    useQueueStore.setState(useQueueStore.getInitialState(), true);
+    useHistoryStore.setState(useHistoryStore.getInitialState(), true);
+    useSettingsStore.setState(useSettingsStore.getInitialState(), true);
+    vi.clearAllMocks();
+  });
+
+  it('waits for confirmation and leaves the queue untouched on cancel', () => {
+    usePlaylistQueue.getState().request(playlist, DEFAULT_EXPORT_SETTINGS, true);
+    expect(usePlaylistQueue.getState().review).toMatchObject({
+      available: 2,
+      duplicates: 1,
+      unavailable: 1
+    });
+    expect(useQueueStore.getState().flushExportSettingsSaves).not.toHaveBeenCalled();
+    expect(addPlaylist).not.toHaveBeenCalled();
+
+    usePlaylistQueue.getState().dismiss();
+    expect(usePlaylistQueue.getState().review).toBeNull();
+    expect(useQueueStore.getState().items).toEqual([queued]);
+    expect(addPlaylist).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it('does not prompt for retained completed items when adding a playlist track', async () => {
+    useQueueStore.setState({ items: [{ ...queued, status: 'completed' }] });
+    addPlaylist.mockResolvedValueOnce({ added: 1, skipped: 0 });
+    usePlaylistQueue.getState().request(playlist, DEFAULT_EXPORT_SETTINGS, false, 0);
+    await vi.waitFor(() => expect(usePlaylistQueue.getState().busy).toBe(false));
+    expect(usePlaylistQueue.getState().review).toBeNull();
+    expect(addPlaylist).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ indices: [0], includeDuplicates: false })
+    );
+  });
+
+  it.each([
+    { includeDuplicates: false, added: 1, skipped: 2 },
+    { includeDuplicates: true, added: 2, skipped: 1 }
+  ])(
+    'submits the reviewed playlist with includeDuplicates=$includeDuplicates',
+    async ({ includeDuplicates, added, skipped }) => {
+      addPlaylist.mockResolvedValueOnce({ added, skipped });
+      usePlaylistQueue.getState().request(playlist, DEFAULT_EXPORT_SETTINGS);
+      const review = usePlaylistQueue.getState().review;
+      assert.isNotNull(review);
+      await usePlaylistQueue.getState().submit(review, includeDuplicates);
+
+      expect(addPlaylist).toHaveBeenCalledExactlyOnceWith({
+        metadata: playlist,
+        indices: [0, 1, 2],
+        exportSettings: DEFAULT_EXPORT_SETTINGS,
+        settings,
+        includeDuplicates
+      });
+      expect(usePlaylistQueue.getState()).toMatchObject({
+        busy: false,
+        review: null,
+        result: { added, skipped }
+      });
+      expect(start).not.toHaveBeenCalled();
+      expect(resume).not.toHaveBeenCalled();
+    }
+  );
+
+  it('re-adds just the requested item without a second prompt', async () => {
+    addPlaylist.mockResolvedValueOnce({ added: 1, skipped: 0 });
+    usePlaylistQueue.getState().request(playlist, DEFAULT_EXPORT_SETTINGS, false, 0, true);
+    await vi.waitFor(() => expect(usePlaylistQueue.getState().busy).toBe(false));
+    expect(usePlaylistQueue.getState().review).toBeNull();
+    expect(addPlaylist).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ indices: [0], includeDuplicates: true })
+    );
+  });
+
+  it.each([
+    { index: 0, starts: 1, reason: 'already waiting' },
+    { index: 2, starts: 0, reason: 'unavailable' }
+  ])('handles a skipped track that is $reason when downloading', async ({ index, starts }) => {
+    addPlaylist.mockResolvedValueOnce({ added: 0, skipped: 1 });
+    usePlaylistQueue.getState().request(playlist, DEFAULT_EXPORT_SETTINGS, true, index);
+    const review = usePlaylistQueue.getState().review;
+    assert.isNotNull(review);
+    await usePlaylistQueue.getState().submit(review, false);
+    expect(start).toHaveBeenCalledTimes(starts);
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { paused: false, activeItemId: undefined, starts: 1, resumes: 0 },
+    { paused: true, activeItemId: undefined, starts: 0, resumes: 1 },
+    { paused: false, activeItemId: queued.id, starts: 0, resumes: 0 }
+  ])(
+    'handles download after adding a track with paused=$paused and activeItemId=$activeItemId',
+    async ({ paused, activeItemId, starts, resumes }) => {
+      useQueueStore.setState({ paused, activeItemId });
+      addPlaylist.mockResolvedValueOnce({ added: 1, skipped: 0 });
+      usePlaylistQueue.getState().request(playlist, DEFAULT_EXPORT_SETTINGS, true, 1);
+      await vi.waitFor(() => expect(usePlaylistQueue.getState().busy).toBe(false));
+      expect(addPlaylist).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ indices: [1], includeDuplicates: false })
+      );
+      expect(start).toHaveBeenCalledTimes(starts);
+      expect(resume).toHaveBeenCalledTimes(resumes);
+    }
+  );
+});

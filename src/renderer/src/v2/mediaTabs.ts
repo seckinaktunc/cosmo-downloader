@@ -1,12 +1,20 @@
 import { create } from 'zustand';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { useUiStore } from '@renderer/stores/uiStore';
-import type { MediaTab } from '../../../shared/types';
+import type { MediaTab, VideoMetadata } from '../../../shared/types';
 
 // The overlay is independent of the persisted History/Queue tab.
-export const useMediaOverview = create<{ open: boolean; setOpen: (open: boolean) => void }>(
-  (set) => ({ open: false, setOpen: (open) => set({ open }) })
-);
+type PlaylistTrack = { parentId: string; index: number; metadata: VideoMetadata };
+export const useMediaOverview = create<{
+  open: boolean;
+  track?: PlaylistTrack;
+  setOpen: (open: boolean) => void;
+  setTrack: (track?: PlaylistTrack) => void;
+}>((set) => ({
+  open: false,
+  setOpen: (open) => set({ open, track: undefined }),
+  setTrack: (track) => set({ track })
+}));
 
 export function useMediaTab(): MediaTab | undefined {
   // Avoid mounting History while the saved Queue tab is still loading.
