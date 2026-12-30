@@ -72,6 +72,7 @@ function installQueueMock(initialSnapshot: QueueSnapshot): {
       queue: {
         get: vi.fn(async () => ok(initialSnapshot)),
         add: vi.fn(),
+        addPlaylist: vi.fn(),
         start: vi.fn(),
         pause: vi.fn(),
         resume: vi.fn(),
@@ -112,6 +113,7 @@ beforeEach(() => {
   useQueueStore.setState({
     items: [],
     activeItemId: undefined,
+    run: undefined,
     paused: true,
     progressById: {},
     isSubscribed: false,
@@ -128,7 +130,103 @@ beforeEach(() => {
   });
 });
 
+describe('useQueueStore duplicate handling', () => {
+  it('leaves the queue untouched and returns no item after skipping a duplicate', async () => {
+    const existing = queueItem('existing', 'pending');
+    installQueueMock({ items: [existing], paused: true });
+    await useQueueStore.getState().load();
+    useQueueStore.setState({ error: 'old error' });
+    vi.mocked(window.cosmo.queue.add).mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'CANCELLED', message: 'Duplicate queue item skipped.' }
+    });
+    const added = await useQueueStore
+      .getState()
+      .add(existing.metadata, DEFAULT_EXPORT_SETTINGS, settings);
+    expect(added).toBeNull();
+    expect(useQueueStore.getState().items).toEqual([existing]);
+    expect(useQueueStore.getState().error).toBeUndefined();
+  });
+});
+
+describe('useQueueStore playlist additions', () => {
+  it('applies the batch once and returns the counts without starting the queue', async () => {
+    const song = queueItem('member', 'pending');
+    const request = {
+      metadata: {
+        ...metadata('playlist'),
+        playlist: { entries: [{ id: '1', title: 'Song', url: song.metadata.url }] }
+      },
+      exportSettings: DEFAULT_EXPORT_SETTINGS,
+      settings,
+      indices: [0],
+      includeDuplicates: false
+    };
+    installQueueMock({ items: [], paused: true });
+    vi.mocked(window.cosmo.queue.addPlaylist).mockResolvedValue(
+      ok({ added: 1, skipped: 0, snapshot: { items: [song], paused: true } })
+    );
+    expect(await useQueueStore.getState().addPlaylist(request)).toEqual({ added: 1, skipped: 0 });
+    expect(window.cosmo.queue.addPlaylist).toHaveBeenCalledWith(request);
+    expect(window.cosmo.queue.start).not.toHaveBeenCalled();
+    expect(useQueueStore.getState().items).toEqual([song]);
+
+    vi.mocked(window.cosmo.queue.addPlaylist).mockResolvedValue({
+      ok: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Invalid playlist selection.' }
+    });
+    expect(await useQueueStore.getState().addPlaylist(request)).toBeUndefined();
+    expect(useQueueStore.getState().error).toBe('Invalid playlist selection.');
+    expect(useQueueStore.getState().items).toEqual([song]);
+  });
+});
+
 describe('useQueueStore runtime progress', () => {
+  it('reads the run counter from snapshots and forwards only the IDs that were confirmed', async () => {
+    const active = queueItem('transfer', 'active');
+    const snapshot = {
+      items: [active],
+      activeItemId: active.id,
+      paused: false,
+      run: { position: 2, total: 2 }
+    };
+    const mock = installQueueMock(snapshot);
+    await useQueueStore.getState().load();
+    useQueueStore.getState().subscribe();
+    expect(useQueueStore.getState().run).toEqual(snapshot.run);
+    mock.emitSnapshot({ ...snapshot, run: { position: 2, total: 3 } });
+    expect(useQueueStore.getState().run).toEqual({ position: 2, total: 3 });
+    vi.mocked(window.cosmo.queue.cancelActive).mockResolvedValue(ok({ items: [], paused: true }));
+    await useQueueStore.getState().cancelActive([active.id]);
+    expect(window.cosmo.queue.cancelActive).toHaveBeenCalledExactlyOnceWith([active.id]);
+    expect(useQueueStore.getState().run).toBeUndefined();
+    await useQueueStore.getState().cancelActive();
+    expect(window.cosmo.queue.cancelActive).toHaveBeenLastCalledWith();
+  });
+
+  it('skips only the requested download and preserves progress for the other active items', async () => {
+    const one = queueItem('one', 'active');
+    const two = queueItem('two', 'active');
+    const snapshot = { items: [one, two], activeItemId: one.id, paused: false };
+    const queue = installQueueMock(snapshot);
+    await useQueueStore.getState().load();
+    useQueueStore.getState().subscribe();
+    for (const item of snapshot.items) {
+      queue.emitProgress({
+        itemId: item.id,
+        progress: { stage: 'downloading', stageLabel: 'Downloading', percentage: 42 },
+        updatedAt: item.updatedAt,
+        cleared: false
+      });
+    }
+    expect(Object.keys(useQueueStore.getState().progressById)).toEqual([one.id, two.id]);
+    vi.mocked(window.cosmo.queue.skipActive).mockResolvedValue(ok({ ...snapshot, items: [one] }));
+    await useQueueStore.getState().skipActive(two.id);
+    expect(window.cosmo.queue.skipActive).toHaveBeenCalledWith(two.id);
+    expect(useQueueStore.getState().progressById[one.id]?.percentage).toBe(42);
+    expect(useQueueStore.getState().progressById[two.id]).toBeUndefined();
+  });
+
   it('merges queue progress into progressById without replacing the item list', async () => {
     const activeItem = queueItem('item-1', 'active');
     const queueMock = installQueueMock({

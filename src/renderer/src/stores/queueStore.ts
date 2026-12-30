@@ -3,6 +3,8 @@ import type {
   AppSettings,
   DownloadProgress,
   ExportSettings,
+  QueueAddPlaylistRequest,
+  QueueAddPlaylistResult,
   QueueItem,
   QueueProgressEvent,
   QueueSnapshot,
@@ -15,6 +17,7 @@ type QueueState = {
   items: QueueItem[];
   activeItemId?: string;
   paused: boolean;
+  run?: QueueSnapshot['run'];
   progressById: Record<string, DownloadProgress | undefined>;
   isSubscribed: boolean;
   error?: string;
@@ -25,11 +28,14 @@ type QueueState = {
     exportSettings: ExportSettings,
     settings: AppSettings
   ) => Promise<QueueItem | null>;
+  addPlaylist: (
+    request: QueueAddPlaylistRequest
+  ) => Promise<Omit<QueueAddPlaylistResult, 'snapshot'> | undefined>;
   start: () => Promise<void>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
-  cancelActive: () => Promise<void>;
-  skipActive: () => Promise<void>;
+  cancelActive: (expectedIds?: string[]) => Promise<void>;
+  skipActive: (itemId?: string) => Promise<void>;
   remove: (itemId: string) => Promise<void>;
   removeMany: (itemIds: string[]) => Promise<void>;
   retry: (itemId: string) => Promise<void>;
@@ -60,6 +66,7 @@ function applySnapshot(
       items: snapshot.items,
       activeItemId: snapshot.activeItemId,
       paused: snapshot.paused,
+      run: snapshot.run,
       progressById,
       error: undefined
     };
@@ -150,17 +157,22 @@ export const useQueueStore = create<QueueState>((set, get) => ({
     const result = await window.cosmo.queue.add({ metadata, exportSettings, settings });
     if (result.ok) {
       applySnapshot(set, result.data);
-      return (
-        result.data.items.find((item) => !previousIds.has(item.id)) ??
-        result.data.items[result.data.items.length - 1] ??
-        null
-      );
+      return result.data.items.find((item) => !previousIds.has(item.id)) ?? null;
     }
 
-    if (result.error.code !== 'CANCELLED') {
-      set({ error: result.error.message });
-    }
+    set({ error: result.error.code === 'CANCELLED' ? undefined : result.error.message });
     return null;
+  },
+
+  addPlaylist: async (request) => {
+    const result = await window.cosmo.queue.addPlaylist(request);
+    if (!result.ok) {
+      set({ error: result.error.message });
+      return;
+    }
+    const { snapshot, added, skipped } = result.data;
+    applySnapshot(set, snapshot);
+    return { added, skipped };
   },
 
   start: async () => {
@@ -181,14 +193,16 @@ export const useQueueStore = create<QueueState>((set, get) => ({
     else set({ error: result.error.message });
   },
 
-  cancelActive: async () => {
-    const result = await window.cosmo.queue.cancelActive();
+  cancelActive: async (expectedIds) => {
+    const result = expectedIds
+      ? await window.cosmo.queue.cancelActive(expectedIds)
+      : await window.cosmo.queue.cancelActive();
     if (result.ok) applySnapshot(set, result.data);
     else set({ error: result.error.message });
   },
 
-  skipActive: async () => {
-    const result = await window.cosmo.queue.skipActive();
+  skipActive: async (itemId) => {
+    const result = await window.cosmo.queue.skipActive(itemId);
     if (result.ok) applySnapshot(set, result.data);
     else set({ error: result.error.message });
   },

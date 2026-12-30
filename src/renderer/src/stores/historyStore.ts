@@ -23,6 +23,7 @@ type LoadVisibleRangeOptions = {
 type HistoryState = {
   entries: DownloadHistoryEntry[];
   totalCount: number;
+  storedCount: number;
   loadedCount: number;
   isSubscribed: boolean;
   isLoadingInitial: boolean;
@@ -64,6 +65,7 @@ function applyPage(set: (state: Partial<HistoryState>) => void, page: HistoryLis
   set({
     entries,
     totalCount: page.totalCount,
+    storedCount: page.storedCount ?? page.totalCount,
     loadedCount: page.entries.length,
     error: undefined
   });
@@ -148,7 +150,8 @@ function nextLoadedCountAfterChange(
   currentState: Pick<HistoryState, 'hasOpenedPanel' | 'loadedCount' | 'totalCount'>,
   event: HistoryChangedEvent
 ): number {
-  if (!currentState.hasOpenedPanel) {
+  // Revealing an entire category must not load every matching item at once.
+  if (event.visibilityChanged || !currentState.hasOpenedPanel) {
     return Math.min(HISTORY_PAGE_SIZE, event.totalCount);
   }
 
@@ -163,6 +166,7 @@ function nextLoadedCountAfterChange(
 export const useHistoryStore = create<HistoryState>((set, get) => ({
   entries: [],
   totalCount: 0,
+  storedCount: 0,
   loadedCount: 0,
   isSubscribed: false,
   isLoadingInitial: false,
@@ -246,12 +250,10 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
 
   requeue: async (entryId) => {
     const result = await window.cosmo.history.requeue({ entryId });
-    if (!result.ok) {
-      set({ error: result.error.message });
-      return false;
-    }
-
-    return true;
+    set({
+      error: !result.ok && result.error.code !== 'CANCELLED' ? result.error.message : undefined
+    });
+    return result.ok;
   },
 
   startDownload: async (entryId) => {

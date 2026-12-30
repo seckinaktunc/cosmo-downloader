@@ -73,7 +73,7 @@ function flushAsyncWork(): Promise<void> {
 function installHistoryMock(initialEntries: DownloadHistoryEntry[]): {
   getMock: ReturnType<typeof vi.fn>;
   updateExportSettingsMock: ReturnType<typeof vi.fn>;
-  emitChanged: () => void;
+  emitChanged: (visibilityChanged?: boolean) => void;
   prependEntries: (...entries: DownloadHistoryEntry[]) => void;
   replaceEntries: (entries: DownloadHistoryEntry[]) => void;
 } {
@@ -142,7 +142,8 @@ function installHistoryMock(initialEntries: DownloadHistoryEntry[]): {
   return {
     getMock,
     updateExportSettingsMock,
-    emitChanged: () => onChanged?.({ totalCount: entries.length }),
+    emitChanged: (visibilityChanged) =>
+      onChanged?.({ totalCount: entries.length, visibilityChanged }),
     prependEntries: (...nextEntries) => {
       entries = [...nextEntries, ...entries];
     },
@@ -157,6 +158,7 @@ beforeEach(() => {
   useHistoryStore.setState({
     entries: [],
     totalCount: 0,
+    storedCount: 0,
     loadedCount: 0,
     isSubscribed: false,
     isLoadingInitial: false,
@@ -184,6 +186,29 @@ beforeEach(() => {
   });
 });
 
+describe('useHistoryStore requeue', () => {
+  it('treats a skipped duplicate as a quiet cancellation and returns false to the caller', async () => {
+    installHistoryMock(createEntries(1));
+    useHistoryStore.setState({ error: 'old error' });
+    vi.mocked(window.cosmo.history.requeue).mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'CANCELLED', message: 'Duplicate queue item skipped.' }
+    });
+    expect(await useHistoryStore.getState().requeue('item-1')).toBe(false);
+    expect(useHistoryStore.getState().error).toBeUndefined();
+  });
+
+  it('still shows an error if the history entry is missing', async () => {
+    installHistoryMock([]);
+    vi.mocked(window.cosmo.history.requeue).mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Entry not found.' }
+    });
+    expect(await useHistoryStore.getState().requeue('missing')).toBe(false);
+    expect(useHistoryStore.getState().error).toBe('Entry not found.');
+  });
+});
+
 describe('useHistoryStore paging', () => {
   it('loads only the newest 10 history entries at startup', async () => {
     const historyMock = installHistoryMock(createEntries(25));
@@ -194,6 +219,25 @@ describe('useHistoryStore paging', () => {
     expect(useHistoryStore.getState().entries).toHaveLength(10);
     expect(useHistoryStore.getState().totalCount).toBe(25);
     expect(useHistoryStore.getState().loadedCount).toBe(10);
+  });
+
+  it('retains the stored count when all rows are hidden and pages when categories reappear', async () => {
+    const history = installHistoryMock([]);
+    history.getMock.mockResolvedValueOnce(ok({ entries: [], storedCount: 45, totalCount: 0 }));
+    const store = useHistoryStore.getState();
+    await store.load();
+    store.subscribe();
+    store.markOpened();
+    expect(useHistoryStore.getState()).toMatchObject({ storedCount: 45, totalCount: 0 });
+    history.replaceEntries(createEntries(45));
+    history.emitChanged(true);
+    await flushAsyncWork();
+    expect(history.getMock).toHaveBeenLastCalledWith({ offset: 0, limit: 10 });
+    expect(useHistoryStore.getState()).toMatchObject({
+      storedCount: 45,
+      totalCount: 45,
+      loadedCount: 10
+    });
   });
 
   it('keeps an older search selection available across updates without skipping or duplicating rows', async () => {
