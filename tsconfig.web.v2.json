@@ -9,6 +9,7 @@
   "compilerOptions": {
     "tsBuildInfoFile": "./out-v2/tsconfig.web.v2.tsbuildinfo",
     "paths": {
+      "@shared/*": ["./src/shared/*"],
       "@renderer/*": ["./src/renderer/src/*"],
       "@/*": ["./src/renderer/*"]
     }

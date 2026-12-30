@@ -18,6 +18,7 @@ export default defineConfig({
       ...baseConfig.renderer?.resolve,
       alias: {
         ...baseConfig.renderer?.resolve?.alias,
+        '@shared': resolve('src/shared'),
         '@': resolve('src/renderer')
       }
     },
