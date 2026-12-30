@@ -20,8 +20,21 @@ function harness(): {
 
 describe('packaged readiness proof', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+  });
+
+  it('limits stalled readiness checks and ignores late renderer events', () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { exit, webContents, verify } = harness();
+    vi.advanceTimersByTime(60_000);
+    if (process.platform === 'linux') expect(exit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100_000);
+    webContents.emit('did-finish-load');
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(verify).not.toHaveBeenCalled();
   });
 
   it('does not open an ordinary profile in smoke mode', () => {

@@ -6,7 +6,8 @@ import { join, resolve } from 'path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'url';
 
-const SMOKE_TEST_TIMEOUT_MS = 60_000;
+// Includes mounting or extracting the AppImage before Electron starts its own timer.
+const SMOKE_TEST_TIMEOUT_MS = 240_000;
 /** @type {import('./verify-smoke.mjs').SmokeSpawn} */
 const spawnSmoke = spawn;
 
@@ -26,7 +27,7 @@ function checkLauncher(artifact) {
   try {
     execFileSync(resolve(artifact), ['--appimage-extract', '*.desktop'], {
       cwd: directory,
-      timeout: SMOKE_TEST_TIMEOUT_MS,
+      timeout: 60_000,
       stdio: 'pipe'
     });
     const root = join(directory, 'squashfs-root');
@@ -90,7 +91,9 @@ export async function verifyLinuxPackage({
     spawnProcess
   };
   // A normal FUSE mount is read-only. Extraction alone cannot exercise that case.
+  console.log('Testing the mounted AppImage.');
   await runSmoke({ ...options, env: cleanEnv });
+  console.log('Testing the extracted AppImage.');
   await runSmoke({ ...options, env: { ...cleanEnv, APPIMAGE_EXTRACT_AND_RUN: '1' } });
 }
 

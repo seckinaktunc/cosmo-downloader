@@ -8,6 +8,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { BinaryService } from './services/binaryService';
 
+// The Linux package check cold-starts four tools from a compressed AppImage.
+const linuxSmoke = process.platform === 'linux';
+
 type SmokeWindow = Pick<BrowserWindow, 'on'> & {
   webContents: Pick<WebContents, 'on' | 'once' | 'executeJavaScript' | 'ipc'>;
 };
@@ -40,7 +43,7 @@ async function verifyTools(): Promise<void> {
   for (const [path, args, signature] of tools) {
     const { stdout } = await promisify(execFile)(path, [...args], {
       windowsHide: true,
-      timeout: 10_000,
+      timeout: linuxSmoke ? 30_000 : 10_000,
       maxBuffer: 128 * 1024
     });
     if (!signature.test(stdout)) throw new Error('Unexpected binary version response.');
@@ -53,7 +56,7 @@ async function verifyTools(): Promise<void> {
     promisify(execFile)(binary, args, {
       cwd,
       windowsHide: true,
-      timeout: 15000,
+      timeout: linuxSmoke ? 30_000 : 15_000,
       maxBuffer: 128 * 1024
     }).then(({ stdout }) => stdout);
   await run(ffmpeg, [
@@ -171,7 +174,10 @@ export function attachSmokeTestHandlers(
     if (reason) console.error('[smoke-test]', reason);
     app.exit(code);
   };
-  const timeout = setTimeout(() => finish(1, 'Application readiness timed out.'), 50_000);
+  const timeout = setTimeout(
+    () => finish(1, 'Application readiness timed out.'),
+    linuxSmoke ? 150_000 : 50_000
+  );
   mainWindow.webContents.ipc.once('cosmo:smoke-sandbox', (_event, sandbox, isolated) => {
     sandboxed = sandbox === true && isolated === true;
   });
