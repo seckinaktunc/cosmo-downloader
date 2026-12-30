@@ -1,14 +1,6 @@
 import { app, Notification, WebContents, webContents as allWebContents, shell } from 'electron';
 import { ChildProcessWithoutNullStreams } from 'child_process';
-import {
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  statSync
-} from 'fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'fs';
 import { dirname, extname, join, parse } from 'path';
 import { randomUUID } from 'crypto';
 import { stripVTControlCharacters } from 'util';
@@ -16,13 +8,13 @@ import { IPC_CHANNELS } from '../../shared/ipc';
 import type {
   AppSettings,
   AudioCodec,
-  DownloadLogAppend,
   DownloadProgress,
   DownloadStartRequest,
   IpcResult,
   OutputFormat,
   VideoCodec
 } from '../../shared/types';
+import { downloadDirectory, formatFileName } from '../../shared/fileNaming';
 import { isAudioOnlyFormat } from '../../shared/formatOptions';
 import { selectVideoStreams } from '../../shared/sourceFormats';
 import { formatTimecode, isTrimActive, normalizeTrimRange } from '../../shared/trim';
@@ -33,6 +25,7 @@ import { fetchThumbnailImage } from './thumbnailService';
 import { createDownloadPlan } from './formatPlanner';
 import { createUniquePath, sanitizeFilename } from './filename';
 import { compactDownloadLogFile } from './logCompactionService';
+import { createLogWriter } from './logWriter';
 import {
   assertSelectedCodecs,
   hasExplicitCodecSelection,
@@ -49,18 +42,19 @@ import {
 import { killProcessTree, spawnProcess } from '../utils/process';
 
 type ActiveJob = {
-  id: string;
   tempDir: string;
   logPath: string;
   children: Set<ChildProcessWithoutNullStreams>;
   cancelled: boolean;
+  processingPercentage?: number;
   decorateProgress?: (progress: DownloadProgress) => DownloadProgress;
   onProgress?: (progress: DownloadProgress) => void;
   appendLog?: (chunk: string) => void;
-  flushLog?: () => void;
 };
 
 type DownloadStartOptions = {
+  queueItemId?: string;
+  suppressNotification?: boolean;
   decorateProgress?: (progress: DownloadProgress) => DownloadProgress;
   onProgress?: (progress: DownloadProgress) => void;
 };
@@ -415,21 +409,26 @@ export function buildYtDlpArgs({
 }
 
 export class DownloadService {
-  private activeJob: ActiveJob | null = null;
+  // Standalone downloads use the undefined key and remain exclusive.
+  private readonly jobs = new Map<string | undefined, ActiveJob>();
 
-  constructor(private readonly binaryService: BinaryService) {}
+  constructor(
+    private readonly binaryService: BinaryService,
+    private readonly usePreferences = true
+  ) {}
 
   isActive(): boolean {
-    return this.activeJob != null;
+    return this.jobs.size > 0;
   }
 
-  cancel(): IpcResult<null> {
-    if (this.activeJob == null) {
+  cancel(itemId?: string): IpcResult<null> {
+    const job = this.jobs.get(itemId);
+    if (!job) {
       return { ok: true, data: null };
     }
 
-    this.activeJob.cancelled = true;
-    for (const child of this.activeJob.children) {
+    job.cancelled = true;
+    for (const child of job.children) {
       killProcessTree(child);
     }
 
@@ -441,10 +440,33 @@ export class DownloadService {
     request: DownloadStartRequest,
     options: DownloadStartOptions = {}
   ): Promise<IpcResult<DownloadProgress>> {
-    if (this.activeJob != null) {
+    if (request.metadata.playlist) {
+      return {
+        ok: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Select playlist entries to download.' }
+      };
+    }
+    const { queueItemId } = options;
+    if (
+      this.jobs.has(queueItemId) ||
+      this.jobs.has(undefined) ||
+      (queueItemId == null && this.isActive())
+    ) {
       return {
         ok: false,
         error: { code: 'BUSY', message: 'A download is already running.' }
+      };
+    }
+
+    if (!this.usePreferences) {
+      request = {
+        ...request,
+        settings: {
+          ...request.settings,
+          speedLimitMbps: undefined,
+          retryFailedDownloads: undefined,
+          gpuVideoEncoding: undefined
+        }
       };
     }
 
@@ -456,7 +478,6 @@ export class DownloadService {
     ensureDirectory(logDir);
 
     const job: ActiveJob = {
-      id: jobId,
       tempDir,
       logPath,
       children: new Set(),
@@ -464,46 +485,26 @@ export class DownloadService {
       decorateProgress: options.decorateProgress,
       onProgress: options.onProgress
     };
-    this.activeJob = job;
 
-    const logStream = createWriteStream(logPath, { flags: 'a' });
-    let pendingLogLine = '';
-    const emitLogLines = (lines: string[]): void => {
-      if (lines.length === 0) {
-        return;
-      }
-
-      const append: DownloadLogAppend = {
-        logPath,
-        lines,
-        timestamp: new Date().toISOString()
-      };
-
+    const sendLogEvent = (channel: string, payload: unknown): void => {
       for (const contents of allWebContents.getAllWebContents()) {
         if (!contents.isDestroyed()) {
-          contents.send(IPC_CHANNELS.logs.append, append);
+          contents.send(channel, payload);
         }
       }
     };
-    const appendLog = (chunk: string): void => {
-      logStream.write(chunk);
-      const parts = `${pendingLogLine}${chunk}`.split(/\r?\n|\r/);
-      pendingLogLine = parts.pop() ?? '';
-      emitLogLines(parts);
-    };
-    const flushLog = (): void => {
-      if (pendingLogLine.length > 0) {
-        emitLogLines([pendingLogLine]);
-        pendingLogLine = '';
-      }
-    };
+    const { append: appendLog, close: closeLog } = createLogWriter(logPath, (append) =>
+      sendLogEvent(IPC_CHANNELS.logs.append, append)
+    );
     job.appendLog = appendLog;
-    job.flushLog = flushLog;
+    this.jobs.set(queueItemId, job);
     const emit = (progress: DownloadProgress): void => {
       const progressWithLogPath = progress.logPath ? progress : { ...progress, logPath };
       const decorated = options.decorateProgress?.(progressWithLogPath) ?? progressWithLogPath;
-      webContents.send(IPC_CHANNELS.download.progress, decorated);
-      webContents.send(IPC_CHANNELS.download.state, decorated);
+      if (!webContents.isDestroyed()) {
+        webContents.send(IPC_CHANNELS.download.progress, decorated);
+        webContents.send(IPC_CHANNELS.download.state, decorated);
+      }
       options.onProgress?.(decorated);
     };
 
@@ -517,7 +518,6 @@ export class DownloadService {
       const ffprobePath = hasExplicitCodecSelection(request.exportSettings)
         ? requireFfprobePath(binaries)
         : undefined;
-      const destination = this.resolveDestination(request);
 
       if (!trimRange && hasRequestedTrimWithoutDuration(request)) {
         appendLog(`[${new Date().toISOString()}] Trim skipped: media duration unavailable.\n`);
@@ -547,43 +547,28 @@ export class DownloadService {
           sourceProbe
         );
       }
-      const needsFfmpegProcessing = needsFfmpegTranscode || trimRange != null;
-
-      if (!needsFfmpegProcessing) {
-        ensureDirectory(dirname(destination));
-        renameSync(sourceFile, destination);
-        const progress = {
-          stage: 'completed' as const,
-          stageLabel: 'Completed',
-          percentage: 100,
-          outputPath: destination,
-          logPath
-        };
-        appendLog(`[${new Date().toISOString()}] Download completed\nOutput: ${destination}\n`);
-        emit(progress);
-        void this.notifyCompleted(request.metadata.title, destination, request.metadata.thumbnail);
-        return { ok: true, data: progress };
+      let output = sourceFile;
+      if (needsFfmpegTranscode || trimRange) {
+        if (job.cancelled) throw new Error('Download cancelled.');
+        appendLog(`\n[${new Date().toISOString()}] Stage: processing\n`);
+        emit({ stage: 'processing', stageLabel: 'Processing', percentage: 0 });
+        output = join(tempDir, `processed.${plan.targetExtension}`);
+        await this.runFfmpeg(job, binaries.ffmpeg, sourceFile, output, request, {
+          trimRange,
+          transcode: needsFfmpegTranscode
+        });
+        if (ffprobePath && !job.cancelled) {
+          const processedProbe = await probeMediaFile(ffprobePath, output);
+          assertSelectedCodecs(request.exportSettings, processedProbe, 'processed output');
+        }
       }
 
-      appendLog(`\n[${new Date().toISOString()}] Stage: processing\n`);
-      emit({ stage: 'processing', stageLabel: 'Processing', percentage: 0 });
-      const processingOutput = join(tempDir, `processed.${plan.targetExtension}`);
-      await this.runFfmpeg(job, binaries.ffmpeg, sourceFile, processingOutput, request, {
-        trimRange,
-        transcode: needsFfmpegTranscode
-      });
-
-      if (job.cancelled) {
-        throw new Error('Download cancelled.');
-      }
-
-      if (ffprobePath) {
-        const processedProbe = await probeMediaFile(ffprobePath, processingOutput);
-        assertSelectedCodecs(request.exportSettings, processedProbe, 'processed output');
-      }
-
+      if (job.cancelled) throw new Error('Download cancelled.');
+      // Select an unused name immediately before the synchronous move. Parallel
+      // jobs targeting the same path cannot both claim it across an await.
+      const destination = this.resolveDestination(request);
       ensureDirectory(dirname(destination));
-      renameSync(processingOutput, destination);
+      renameSync(output, destination);
       const progress = {
         stage: 'completed' as const,
         stageLabel: 'Completed',
@@ -593,7 +578,8 @@ export class DownloadService {
       };
       appendLog(`[${new Date().toISOString()}] Download completed\nOutput: ${destination}\n`);
       emit(progress);
-      void this.notifyCompleted(request.metadata.title, destination, request.metadata.thumbnail);
+      if (!options.suppressNotification)
+        void this.notifyCompleted(request.metadata.title, destination, request.metadata.thumbnail);
       return { ok: true, data: progress };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -615,15 +601,14 @@ export class DownloadService {
 
       return { ok: false, error: { code: 'PROCESS_FAILED', message, details: logPath } };
     } finally {
-      job.flushLog?.();
-      await new Promise<void>((resolve) => logStream.end(resolve));
+      this.jobs.delete(queueItemId);
+      await closeLog();
       try {
-        compactDownloadLogFile(logPath);
+        if (compactDownloadLogFile(logPath)) sendLogEvent(IPC_CHANNELS.logs.reset, logPath);
       } catch {
         // Log compaction must not change the terminal download result.
       }
       removeTempDir(tempDir);
-      this.activeJob = null;
     }
   }
 
@@ -642,10 +627,19 @@ export class DownloadService {
       );
     }
 
-    const directory = request.settings.defaultDownloadLocation || app.getPath('downloads');
+    const directory =
+      (this.usePreferences
+        ? downloadDirectory(request.settings)
+        : request.settings.defaultDownloadLocation) || app.getPath('downloads');
     return createFinalDestinationPath(
       directory,
-      request.metadata.title,
+      this.usePreferences
+        ? formatFileName(
+            request.settings.fileNameTemplate ?? '{title}',
+            request.metadata,
+            request.exportSettings
+          )
+        : request.metadata.title,
       extension,
       request.settings.createFolderPerDownload
     );
@@ -684,7 +678,7 @@ export class DownloadService {
         for (const line of lines) {
           const parsed = parseProgress(line);
           if (parsed) {
-            this.emitProgress({
+            this.emitProgress(job, {
               stage: 'downloading',
               stageLabel: 'Downloading',
               ...parsed
@@ -798,10 +792,17 @@ export class DownloadService {
         const parsed = parseFfmpegProgressChunk(progressBuffer, chunk, progressDurationSeconds);
         progressBuffer = parsed.buffer;
         if (parsed.progress) {
-          this.emitProgress({
+          if (parsed.progress.percentage != null) {
+            job.processingPercentage = Math.max(
+              job.processingPercentage ?? 0,
+              parsed.progress.percentage
+            );
+          }
+          this.emitProgress(job, {
             stage: 'processing',
             stageLabel: 'Processing',
-            ...parsed.progress
+            ...parsed.progress,
+            percentage: job.processingPercentage
           });
         }
       });
@@ -827,14 +828,10 @@ export class DownloadService {
     });
   }
 
-  private emitProgress(progress: DownloadProgress): void {
-    const progressWithLogPath =
-      this.activeJob && !progress.logPath
-        ? { ...progress, logPath: this.activeJob.logPath }
-        : progress;
-    const decorated =
-      this.activeJob?.decorateProgress?.(progressWithLogPath) ?? progressWithLogPath;
-    this.activeJob?.onProgress?.(decorated);
+  private emitProgress(job: ActiveJob, progress: DownloadProgress): void {
+    const progressWithLogPath = progress.logPath ? progress : { ...progress, logPath: job.logPath };
+    const decorated = job.decorateProgress?.(progressWithLogPath) ?? progressWithLogPath;
+    job.onProgress?.(decorated);
 
     for (const contents of allWebContents.getAllWebContents()) {
       if (!contents.isDestroyed()) {
