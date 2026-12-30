@@ -11,6 +11,7 @@ import {
   buildYtDlpArgs,
   createFinalDestinationPath,
   getFfmpegTrimRange,
+  getYtDlpErrorMessage,
   shouldTranscodeAfterSourceProbe
 } from '@main/services/downloadService';
 import { createDownloadPlan } from '@main/services/formatPlanner';
@@ -236,7 +237,53 @@ describe('buildFfmpegStreamCopyTrimArgs', () => {
   });
 });
 
+describe('getYtDlpErrorMessage', () => {
+  it('reports the final download error without repeating player warnings or stack traces', () => {
+    const stderr = [
+      'WARNING: [youtube] [jsc] TypeError: a.addOnDisposeCallback is not a function',
+      '    at Object.g.H',
+      'ERROR: first attempt failed',
+      '\u001b[31mERROR:\u001b[0m unable to download video data: HTTP Error 403: Forbidden',
+      ''
+    ].join('\r\n');
+
+    expect(getYtDlpErrorMessage(stderr, 1)).toBe(
+      'ERROR: unable to download video data: HTTP Error 403: Forbidden'
+    );
+  });
+
+  it('keeps the diagnostic or exit code if there is no explicit error line', () => {
+    expect(getYtDlpErrorMessage('yt-dlp: invalid option\n', 2)).toBe('yt-dlp: invalid option');
+    expect(getYtDlpErrorMessage('', 1)).toBe('yt-dlp exited with code 1.');
+  });
+});
+
 describe('buildYtDlpArgs', () => {
+  it.each([
+    [2.5, 3],
+    [0, 0]
+  ])(
+    'sets the rate (%s MB/s) and per-transfer retries (%s)',
+    (speedLimitMbps, retryFailedDownloads) => {
+      const args = buildYtDlpArgs({
+        tempDir: '/tmp/cosmo',
+        ffmpegDirectory: '/bin',
+        denoPath: '/bin/deno',
+        request: {
+          ...request({}),
+          settings: { ...settings, speedLimitMbps, retryFailedDownloads }
+        },
+        plan: createDownloadPlan(metadata, DEFAULT_EXPORT_SETTINGS)
+      });
+      if (speedLimitMbps) expect(args[args.indexOf('--limit-rate') + 1]).toBe('2500000');
+      else expect(args).not.toContain('--limit-rate');
+      for (const flag of ['--retries', '--fragment-retries', '--extractor-retries']) {
+        expect(args[args.indexOf(flag) + 1]).toBe(String(retryFailedDownloads));
+      }
+      expect(args.at(-1)).toBe(metadata.url);
+    }
+  );
+
   it('does not add download sections for trimmed video output', () => {
     const trimmedRequest = request({ trimStartSeconds: 10, trimEndSeconds: 30 });
     const args = buildYtDlpArgs({

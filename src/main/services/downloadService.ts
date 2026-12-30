@@ -11,6 +11,7 @@ import {
 } from 'fs';
 import { dirname, extname, join, parse } from 'path';
 import { randomUUID } from 'crypto';
+import { stripVTControlCharacters } from 'util';
 import { IPC_CHANNELS } from '../../shared/ipc';
 import type {
   AppSettings,
@@ -334,6 +335,13 @@ export function buildFfmpegStreamCopyTrimArgs(
   return args;
 }
 
+export function getYtDlpErrorMessage(stderr: string, exitCode: number | null): string {
+  const output = stripVTControlCharacters(stderr).trim();
+  // The full stderr is already in the log. Keep player warnings and traces out of the failure summary.
+  const error = output.match(/^ERROR: .+$/gm)?.at(-1);
+  return error || output || `yt-dlp exited with code ${exitCode}.`;
+}
+
 export function buildYtDlpArgs({
   tempDir,
   ffmpegDirectory,
@@ -373,6 +381,27 @@ export function buildYtDlpArgs({
 
   if (request.settings.cookiesBrowser !== 'none') {
     args.push('--cookies-from-browser', request.settings.cookiesBrowser);
+  }
+
+  const { speedLimitMbps, retryFailedDownloads } = request.settings;
+  if (speedLimitMbps && Number.isFinite(speedLimitMbps) && speedLimitMbps > 0) {
+    args.push('--limit-rate', String(Math.round(speedLimitMbps * 1_000_000)));
+  }
+  if (retryFailedDownloads != null) {
+    // Let yt-dlp resume partial transfers and distinguish transient failures from permanent ones.
+    const retries = String(retryFailedDownloads);
+    args.push(
+      '--retries',
+      retries,
+      '--fragment-retries',
+      retries,
+      '--extractor-retries',
+      retries,
+      '--retry-sleep',
+      'http:exp=1:8',
+      '--retry-sleep',
+      'fragment:exp=1:8'
+    );
   }
 
   args.push(request.metadata.url);
@@ -683,7 +712,7 @@ export class DownloadService {
         }
 
         if (exitCode !== 0) {
-          reject(new Error(stderrLines.join('').trim() || `yt-dlp exited with code ${exitCode}.`));
+          reject(new Error(getYtDlpErrorMessage(stderrLines.join(''), exitCode)));
           return;
         }
 
