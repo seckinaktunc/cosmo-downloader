@@ -8,7 +8,10 @@ import { useVideoStore } from '@renderer/stores/videoStore';
 import { useMediaOverview } from '@renderer/v2/mediaTabs';
 import { useSearchStore } from '@renderer/v2/searchStore';
 import { commitLink, useClipboardUrl } from '@renderer/v2/useMediaLink';
-import { useSummaryMedia } from '@renderer/v2/useSummaryMedia';
+import { useOverviewMedia } from '@renderer/v2/useSummaryMedia';
+import { usePlaylistQueue } from '@renderer/v2/playlistQueue';
+import { useActiveExportSettings } from '@renderer/hooks/useActiveExportSettings';
+import { PlaylistOverview } from './PlaylistOverview';
 import type { VideoMetadata } from '../../../../../shared/types';
 import { Button } from '../ui/Button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../ui/Empty';
@@ -27,14 +30,25 @@ function closeOverview(): void {
 
 export function MediaOverview(): React.JSX.Element {
   const { t } = useTranslation();
-  const media = useSummaryMedia();
+  const media = useOverviewMedia();
+  const { exportSettings } = useActiveExportSettings();
+  const selected = useMediaOverview((state) => state.track);
+  const track = selected && selected.parentId === media.metadata?.requestId ? selected : undefined;
   const open = useMediaOverview((state) => state.open);
   const compact = useSettingsStore((state) => state.settings?.compactMode);
 
   useEffect(() => {
     if (!open || compact) return;
     function onKeyDown(event: KeyboardEvent): void {
-      if (event.key !== 'Escape' || event.isComposing || event.repeat) return;
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        event.repeat ||
+        (event.target instanceof Element &&
+          event.target.closest('[role="dialog"], [role="alertdialog"]')) ||
+        usePlaylistQueue.getState().review
+      )
+        return;
       // A thumbnail tooltip can consume Escape. Give search and popovers outside the panel priority.
       const inside = event.target instanceof Element && event.target.closest('#media-overview');
       if (!event.defaultPrevented || inside) closeOverview();
@@ -58,17 +72,47 @@ export function MediaOverview(): React.JSX.Element {
         className="absolute end-2 top-2 z-10 bg-black/65 text-white hover:bg-black/85 hover:text-white"
         onClick={closeOverview}
       />
-      {media.metadata ? (
+      {media.metadata?.playlist ? (
+        <>
+          <PlaylistOverview
+            key={media.metadata.requestId}
+            metadata={media.metadata}
+            exportSettings={exportSettings}
+          />
+          {track && (
+            <>
+              <Button
+                icon="arrowLeft"
+                variant="ghost"
+                size="icon-sm"
+                className="absolute start-2 top-2 z-10 bg-black/65 text-white hover:bg-black/85 hover:text-white"
+                aria-label={t('playlist.back')}
+                tooltip={t('playlist.back')}
+                onClick={() => useMediaOverview.getState().setTrack()}
+              />
+              <MediaDetails metadata={track.metadata} />
+              <OverviewQueueAction
+                metadata={track.metadata}
+                addTrack={() => {
+                  if (media.metadata)
+                    usePlaylistQueue
+                      .getState()
+                      .request(media.metadata, exportSettings, false, track.index, true);
+                }}
+              />
+            </>
+          )}
+        </>
+      ) : media.metadata ? (
         <Fragment
           key={`${media.source}:${media.source === 'preview' ? media.metadata.requestId : media.item.id}`}
         >
           <MediaDetails metadata={media.metadata} />
-          {media.source !== 'queue' && (
-            <OverviewQueueAction
-              metadata={media.metadata}
-              entry={media.source === 'history' ? media.item : undefined}
-            />
-          )}
+          <OverviewQueueAction
+            metadata={media.metadata}
+            entry={media.source === 'history' ? media.item : undefined}
+            queueItem={media.source === 'queue' ? media.item : undefined}
+          />
         </Fragment>
       ) : (
         <EmptyOverview />

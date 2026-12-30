@@ -1,4 +1,7 @@
 import { useTranslation } from 'react-i18next';
+import { useEffect } from 'react';
+import { useActiveExportSettings } from '@renderer/hooks/useActiveExportSettings';
+import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { useHistoryStore } from '@renderer/stores/historyStore';
 import { useQueueStore } from '@renderer/stores/queueStore';
 import { openMediaTab, useMediaOverview, useMediaTab } from '@renderer/v2/mediaTabs';
@@ -11,7 +14,18 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/Tabs';
 import { MediaOverview } from './MediaOverview';
 
 export function MediaSidebar(): React.JSX.Element {
-  const { open, setOpen } = useMediaOverview();
+  const open = useMediaOverview((state) => state.open);
+  const setOpen = useMediaOverview((state) => state.setOpen);
+  const { metadata, target } = useActiveExportSettings();
+  const playlist = metadata?.playlist ? metadata.requestId : undefined;
+  const source = target?.type === 'history' ? target.entryId : target?.type;
+
+  useEffect(() => {
+    if (!playlist) return;
+    const settings = useSettingsStore.getState();
+    if (settings.settings?.compactMode) void settings.update({ compactMode: false });
+    setOpen(true);
+  }, [playlist, source, setOpen]);
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="relative size-full">
@@ -19,7 +33,7 @@ export function MediaSidebar(): React.JSX.Element {
       <CollapsibleContent
         id="media-overview"
         inert={!open}
-        className="absolute inset-0 origin-bottom-left overflow-hidden rounded-lg border bg-background/50 text-sm rtl:origin-bottom-right"
+        className="absolute inset-0 origin-bottom-left overflow-hidden rounded-lg border bg-background/50 text-sm rtl:origin-bottom-right motion-safe:duration-200 motion-safe:ease-out motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-open:zoom-in-90 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0 motion-safe:data-closed:zoom-out-90"
       >
         <MediaOverview />
       </CollapsibleContent>
