@@ -46,8 +46,11 @@ export const IPC_CHANNELS = {
     state: 'download:state'
   },
   logs: {
+    latest: 'logs:latest',
     read: 'logs:read',
-    append: 'logs:append'
+    copyAll: 'logs:copy-all',
+    append: 'logs:append',
+    reset: 'logs:reset'
   },
   queue: {
     get: 'queue:get',

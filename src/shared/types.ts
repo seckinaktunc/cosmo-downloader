@@ -290,9 +290,20 @@ export type DownloadProgress = {
   queueTotal?: number;
 };
 
-export type DownloadLogReadRequest = {
+export type DownloadLogRequest = {
   logPath: string;
+};
+
+export type MediaLogSource = {
+  source: 'history' | 'queue' | 'preview';
+  title: string;
+  logPath: string;
+};
+
+export type DownloadLogReadRequest = DownloadLogRequest & {
   maxBytes?: number;
+  /** Exclusive byte cursor. null starts at the newest row. Omit for the V1 byte tail. */
+  before?: number | null;
 };
 
 export type DownloadLogReadResult = {
@@ -301,6 +312,8 @@ export type DownloadLogReadResult = {
   size: number;
   bytesRead: number;
   truncated: boolean;
+  /** Cursor for the next older page. Zero means the first row is loaded. */
+  startOffset?: number;
   updatedAt?: string;
 };
 
@@ -308,6 +321,8 @@ export type DownloadLogAppend = {
   logPath: string;
   lines: string[];
   timestamp: string;
+  /** Exclusive byte offset of these rows, for reconciling an in-flight page read. */
+  endOffset?: number;
 };
 
 export type AppEnvironment = {
