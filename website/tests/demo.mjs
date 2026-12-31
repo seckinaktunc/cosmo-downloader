@@ -191,6 +191,8 @@ test("mobile tour stays optional and returns to the highlighted platforms", asyn
   await page.locator("dialog[open]").waitFor({ state: "detached" });
   await highlights.first().waitFor();
   assert.equal(await highlights.count(), 3);
+  // The native close event schedules React's removal of the mobile frame.
+  await page.locator("dialog iframe").waitFor({ state: "detached" });
   assert.equal(await page.locator("iframe").count(), 0);
 });
 
@@ -203,6 +205,7 @@ test("switching layouts releases the modal and preserves the option to replay", 
   await page.getByRole("dialog").getByText("Replay tutorial").waitFor();
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.locator("dialog[open]").waitFor({ state: "detached" });
+  await page.locator("dialog iframe").waitFor({ state: "detached" });
   await frame.locator('[data-slot="app-header"]').waitFor();
   assert.equal(await page.locator("iframe").count(), 1);
   await page.getByRole("button", { name: "Replay tutorial" }).click();
@@ -494,6 +497,15 @@ for (const [platform, desktop] of [
     await fitted.waitFor();
     await action("maximize").click();
     await controls.getByRole("button", { name: "Restore" }).waitFor();
+    // The caption changes before ResizeObserver delivers the new stage bounds.
+    await page.waitForFunction((originalHeight) => {
+      const stage = document.querySelector('[data-maximized="true"] [data-demo-stage]');
+      const windowHeight = stage?.querySelector("iframe")?.getBoundingClientRect().height;
+      return (
+        windowHeight > originalHeight &&
+        Math.abs(windowHeight - stage.getBoundingClientRect().height) < 1
+      );
+    }, normal.height);
     assert.ok((await iframe.boundingBox()).height > normal.height);
     await compact();
     await page.locator('iframe[width="864"]').waitFor();
