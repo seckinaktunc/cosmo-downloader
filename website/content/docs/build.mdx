@@ -1,0 +1,85 @@
+---
+title: Build from source
+description: Set up the Electron project, run the desktop app locally, test its media tools and package it for Windows, macOS or Linux.
+---
+
+If you want to use Cosmo without a development setup, [download the desktop app](/docs/download).
+
+## Set up a checkout
+
+Use [Git](https://git-scm.com/) and [Node.js](https://nodejs.org/) 24 with npm to match the project's automated builds. Install on the platform where you intend to run the app. On Linux and macOS, have `unzip` and `tar` available for the binary archives.
+
+Run these commands in a terminal.
+
+```sh
+git clone https://github.com/seckinaktunc/cosmo-downloader.git
+cd cosmo-downloader
+npm ci
+npm run download:binaries:current
+npm run dev
+```
+
+`npm ci` installs the dependency versions in the lockfile and runs the Electron setup scripts. Leave install scripts enabled for desktop development. The binary download step fetches and verifies yt-dlp, Deno, FFmpeg and ffprobe for the current platform under `resources/bin/<platform-arch>/`. Run it again when the pinned tools change.
+
+The development window uses a separate `cosmo-downloader-v2-dev` profile by default. The renderer supports hot reload. File downloads are real, so choose a dedicated output folder for testing.
+
+## How the desktop app fits together
+
+- `src/renderer` contains the React interface, Zustand stores and styles.
+- `src/preload` exposes the typed desktop API to the renderer.
+- `src/main` handles IPC, launches the media tools and manages downloads, settings, history and updates.
+- `src/shared` contains types, defaults and rules used on both sides of the bridge.
+
+## Check a change
+
+Run the checks from the repository root after fetching the current platform's binaries.
+
+```sh
+npm run lint
+npm test
+npm run test:media
+npm run build
+npm run verify:smoke
+```
+
+| Command | What it checks |
+| --- | --- |
+| `npm run lint` | ESLint rules |
+| `npm test` | Vitest suites for the app |
+| `npm run test:media` | Real media tools against test fixtures |
+| `npm run build` | Third-party notices, TypeScript checks and the Electron production bundle in `out/` |
+| `npm run verify:smoke` | The built app in an isolated profile, including the renderer, IPC and a local media transfer |
+
+For a type check without bundling, use `npm run typecheck`. After building, `npm start` previews the production bundle. To inspect an unpacked application, use `npm run build:unpack`.
+
+## Package the desktop app
+
+Run the matching local command on the target operating system. These commands fetch the platform tools, build the app and package it under `dist/`. They do not publish a GitHub release.
+
+| Platform | Command | Output |
+| --- | --- | --- |
+| Windows | `npm run build:win:local` | `cosmo-downloader-<version>-setup.exe` |
+| Linux x64 | `npm run build:linux:local` | `cosmo-downloader-<version>.AppImage` |
+| macOS | `npm run build:mac:local` | DMG and ZIP for the current Mac architecture |
+
+### Windows
+
+The packaging tools require permission to create symbolic links. Run `npm run preflight:win-symlink` to test this separately. If it fails, enable Windows Developer Mode where permitted, reopen your terminal and repeat the check.
+
+A local installer can be unsigned. For a signed build, configure `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` in the build environment and check the result with `npm run verify:win-signing`.
+
+### Linux
+
+The AppImage packaging command targets x64. Run it on a Linux x64 host with a working Chromium sandbox. The packaged checks in `npm run verify:linux:package` use `xvfb-run` and test both the mounted and extracted AppImage. For launch issues, see [Troubleshooting](/docs/troubleshooting#installation-or-launch-fails).
+
+### macOS
+
+For ordinary development, start with `npm run dev`. The local release command requires a Developer ID Application signing identity in Keychain and credentials for notarization.
+
+1. Copy `.env.mac.local.example` to `.env.mac.local`.
+2. Set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Use `CSC_NAME` if you need to select a specific identity. Values already exported in the shell take precedence.
+3. Run `npm run build:mac:local` on the target architecture. The script signs the app, requests notarization, staples the ticket and verifies the package.
+
+The Apple silicon and Intel builds use separate updater manifests, `latest-arm64-mac.yml` and `latest-x64-mac.yml`. Keep signing material and local environment files out of source control and support reports.
+
+For the exact CI steps and platform-specific prerequisites, see the [quality workflow](https://github.com/seckinaktunc/cosmo-downloader/blob/main/.github/workflows/quality.yml) and [release workflow](https://github.com/seckinaktunc/cosmo-downloader/blob/main/.github/workflows/release.yml).

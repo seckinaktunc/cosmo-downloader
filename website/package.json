@@ -1,0 +1,52 @@
+{
+  "name": "cosmo-downloader-website",
+  "version": "0.0.19",
+  "private": true,
+  "scripts": {
+    "build:demo": "node ../node_modules/vite/bin/vite.js build --config demo/vite.config.mts",
+    "build": "npm run build:demo && next build --webpack",
+    "build:worker": "opennextjs-cloudflare build",
+    "dev": "npm run build:demo && next dev --webpack",
+    "start": "next start",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+    "types:demo": "node ../node_modules/typescript/bin/tsc -p demo/tsconfig.json --noEmit",
+    "types:check": "next typegen && tsc --noEmit && npm run types:demo",
+    "lint": "eslint",
+    "test": "node --test lib/releases.test.mjs",
+    "test:demo": "node --test tests/demo.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/google-sans-flex": "6.0.2",
+    "@iconify-json/logos": "^1.2.13",
+    "@iconify/react": "^6.0.2",
+    "@opennextjs/cloudflare": "^1.20.2",
+    "@tabler/icons-react": "^3.46.0",
+    "cnfast": "^0.1.0",
+    "fumadocs-core": "16.15.1",
+    "fumadocs-mdx": "15.3.1",
+    "fumadocs-ui": "npm:@fumadocs/base-ui@16.15.1",
+    "lucide-react": "^1.31.0",
+    "motion": "13.1.1",
+    "next": "16.3.0",
+    "radix-ui": "^1.6.7",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
+    "@types/mdx": "^2.0.14",
+    "@types/node": "^26.2.0",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "eslint": "^9.39.4",
+    "eslint-config-next": "16.3.0",
+    "playwright-core": "1.66.1",
+    "postcss": "^8.5.26",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^6.0.3",
+    "wrangler": "^4.125.0"
+  }
+}

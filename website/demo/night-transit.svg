@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#2e194b"/>
+      <stop offset=".7" stop-color="#ca5680"/>
+      <stop offset="1" stop-color="#ffa55f"/>
+    </linearGradient>
+    <pattern id="windows" width="24" height="31" patternUnits="userSpaceOnUse">
+      <path fill="#ffbf71" d="M4 4h12v10H4z"/>
+    </pattern>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h640v237H0z"/>
+  <circle fill="#ffde7e" cx="289" cy="160" r="89"/>
+  <path fill="#5a2853" d="M0 203h150v-79h60v76h30v-38h35v63h66v-42h28v-61h26v-19h32v67h83v57H0z"/>
+  <path fill="#1a153f" d="M0 146h55V28h32V9h5v19h40v140h40v65h285V81h71v55h18V32h94v328H0z"/>
+  <path fill="url(#windows)" d="M69 44h53v115H69zM463 90h60v82h-60zM551 47h78v144h-78z"/>
+  <path fill="#38205b" d="M0 315 269 233h86l285 52v75H0z"/>
+  <path fill="#ff557e" d="M0 305 275 233 0 336zM640 274 352 233l288 63z"/>
+  <path fill="#fff3b4" d="m0 345 280-112L31 360H0zM640 337 343 233l297 66zM331 233l60 127h-22z"/>
+</svg>

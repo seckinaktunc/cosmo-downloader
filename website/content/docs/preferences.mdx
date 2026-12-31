@@ -1,0 +1,73 @@
+---
+title: Preferences
+description: Set download defaults, control clipboard access and decide how long Cosmo keeps your history and logs.
+---
+
+Open **Preferences** beside **Export Settings**. If you only see the search field and download bar, select **Compact mode** in the title bar to expand the window first.
+
+## File names and folders
+
+Under **Downloads**, open **File naming**. Type your own text or select a field to insert it at the cursor. Check the example file name, then select **Save**. Cosmo adds the file extension.
+
+| Template | Use it for |
+| --- | --- |
+| `{title}` | The default title from the source |
+| `{uploader} - {title}` | Grouping videos by creator |
+| `{playlist} - {index} - {title}` | Keeping playlist entries in order |
+| `{title} - {id}` | Distinguishing videos with the same title |
+
+**Remember last download location** starts new downloads in the folder you chose most recently. **Create folder per download** places each file inside a folder named after it. Choose **Default export preset** to start each new link with a [saved preset](/docs/export-settings#reuse-your-settings) or **Last used settings**.
+
+## Download limits
+
+These settings are also under **Downloads**.
+
+| Setting | Default | What it changes |
+| --- | --- | --- |
+| Simultaneous downloads | 1 | Run between one and five downloads at once. |
+| Download speed limit | 0 | Set a limit in MB/s for each download. Zero means unlimited. |
+| Retry failed downloads | 3 | Retry temporary errors up to five times. Zero disables automatic retries. |
+| Prevent sleep while downloading | On | Ask the system to stay awake during transfers. |
+
+The speed limit applies separately to each transfer. With two simultaneous downloads and a limit of 5 MB/s, the pair can use about 10 MB/s in total.
+
+## Queue order and duplicates
+
+Under **Queue**, choose whether new items go to the top or bottom. **Duplicate queue items** defaults to **Ask me**. Choose **Allow duplicates** if you often queue the same link in several formats, or **Skip duplicates** to omit repeated items.
+
+Turn off **Remove completed items from queue** if you want successful jobs to remain in the list. [History](/docs/queue-and-history#find-a-file-or-repeat-a-download) has its own recording controls.
+
+## Search and clipboard
+
+Under **Search & clipboard**, choose **Last used** or a fixed search platform. Turning off **Remember recent searches** hides previous searches and stops saving new ones. Use **Clear recent searches** to erase them.
+
+Both clipboard options are off on a fresh installation.
+
+- **Automatically paste copied links** puts a copied web link in the empty search field so Cosmo can load its preview.
+- **Clipboard metadata prefetch** can contact the source site in the background as soon as you copy a web link. Leave it off if you want to choose which links Cosmo looks up.
+
+If a source requires sign-in, **General → Browser to use for cookies** lets you select a browser where you're already signed in. The default is **None**. Review [Privacy](/docs/privacy) before enabling browser or clipboard access.
+
+## History and privacy
+
+Under **History & privacy**, turn off **Record history** to stop saving new previews and download attempts. **Show in history** controls which saved entries appear. Hiding a category keeps its records.
+
+Cosmo keeps up to 500 history items by default, with no age limit. You can also remove entries older than 7, 30 or 90 days. If lowering a limit would remove existing entries, review the count before confirming. This includes hidden entries. Your downloaded media stays on disk.
+
+**Advanced → Log retention** controls logs separately and defaults to seven days. **Advanced → Clear cache** removes cached media details and preview images while keeping your history and files.
+
+## Window and notifications
+
+- **General** controls the interface language, startup and tray behavior. With **Close to system tray** on, closing the window keeps Cosmo running. Choose **Quit** in the tray menu to exit.
+- **Appearance** lets you choose a theme, adjust window transparency and reduce motion. **Ambient light** uses the thumbnail to tint the background in the expanded window.
+- **Notifications** lets you choose which results trigger desktop alerts. You can also control taskbar progress separately.
+
+## Updates and encoding
+
+Select **Check for updates** at the top of Preferences to check manually. Under **Updates & components**, you can enable automatic checks and automatic updates for the yt-dlp downloader engine. Deno and FFmpeg ship with Cosmo updates.
+
+In **Advanced**, **GPU video encoding** controls video conversions. If you're troubleshooting an encoder error, try **CPU only** and retry the item. The separate **Hardware acceleration** setting affects the app interface and can also affect video decoding. Restart Cosmo after changing it.
+
+## Reset preferences
+
+Choose **Advanced → Reset preferences → Reset** and confirm. Cosmo restores default export choices and most app preferences. Your custom presets, history, history limits and log retention stay in place. Resetting preferences also turns both clipboard options off.

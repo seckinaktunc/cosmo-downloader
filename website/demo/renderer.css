@@ -1,0 +1,47 @@
+@import '../../src/renderer/src/globals.css';
+@custom-variant dark (&:where(.dark, .dark *));
+@source '.';
+
+@theme {
+  --font-sans:
+    'Google Sans Flex Variable', 'Google Sans Flex', ui-sans-serif, system-ui, sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Let swipes pan the zoomed frame. The panel library sets pan-y inline.
+   Sliders, drag handles and dividers keep their own gesture handling. */
+[data-slot='resizable-panel-group'],
+[data-slot='resizable-panel'] > div {
+  touch-action: auto !important;
+}
+
+/* Keep the entire renderer visible and interactive, including the marked control. */
+.cosmo-guide {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+.cosmo-guide-ring {
+  position: absolute;
+  border: 2px solid var(--primary);
+  border-radius: var(--radius);
+}
+
+[data-slot='app-header'] header {
+  cursor: grab;
+  touch-action: none;
+}
+
+[data-slot='app-header'] header[data-dragging] {
+  cursor: grabbing;
+}
+
+[data-slot='app-header'] [data-slot='input-group'] {
+  cursor: auto;
+}

@@ -1,0 +1,69 @@
+---
+title: Troubleshooting
+description: Diagnose failed downloads, missing files, slow conversions, sign-in errors and startup problems in Cosmo Downloader.
+---
+
+## Find the last successful step
+
+Select the affected item in **Queue** or **History**, then open **Logs**. For a link you just entered, look for the **Preview** log. Check the final lines for the stage and the first specific error.
+
+| What you see | What to check |
+| --- | --- |
+| **Fetching metadata** or **Fetch Failed** | Open the link in a browser and check whether the video is available to you. Try a direct video URL. |
+| **Preparing...** | Cosmo is starting the job. Check the log for a request, sign-in prompt or missing tool. |
+| **Downloading** with a spinner | The source may be sending data without a usable total size. Check the transfer speed and recent log entries. |
+| **Processing** or progress near the end | FFmpeg may still be combining streams, trimming or converting the file. Check for new processing messages before cancelling. |
+| **Completed** | In **History**, use **Open Folder**. If you moved the file, look in its new location. |
+
+## The site asks me to sign in
+
+1. Check that the media plays in a browser where you have legitimate access.
+2. Open **Preferences → General → Browser to use for cookies** and choose that browser.
+3. If the log mentions a locked cookie database, fully quit the browser. Fetch the link again and start a fresh job.
+
+A browser or operating system can restrict access to its cookies. If the error persists, check for a yt-dlp update. An older queued item may still have its original cookie setting. See [Privacy](/docs/privacy) before enabling cookies. Choose **None** to turn access off.
+
+## A download fails or keeps retrying
+
+- **Only one link fails.** Confirm the video is still available. A playlist can contain private, deleted or region-restricted entries. Try one available item on its own.
+- **Several links from one site fail.** Open **Preferences → Check for updates** and install a yt-dlp update if offered. A site change may require a newer extractor.
+- **The requested format is unavailable.** Try **Auto** for resolution, frame rate and codecs. Once that works, reapply your [export settings](/docs/export-settings) one at a time.
+- **The connection keeps dropping.** Try one download at a time. **Preferences → Downloads → Retry failed downloads** controls retries for temporary errors. Set it to **0** to stop automatic retries.
+- **The log reports a missing binary.** Reinstall the [official package](/docs/download). For a source checkout, run `npm run download:binaries:current` from the project root.
+
+## The file cannot be saved
+
+Check **Download location** and **File name** in **Export Settings**. For a name conflict, choose a new name. For an access error, try a writable local folder and a shorter name. Reconnect any external drive before retrying.
+
+The destination drive needs space for working files as well as the final export. During conversion, source streams and the finished file can coexist. If space ran out, free space on that drive before retrying.
+
+## Downloads or conversions are slow
+
+During **Downloading**, check **Preferences → Downloads → Download speed limit**. The limit applies to each transfer in MB/s. A value of **0** removes Cosmo's limit. Try reducing **Simultaneous downloads** if several jobs share one connection.
+
+During **Processing**, an explicit codec, a smaller resolution or a trim may require conversion. In **Preferences → Advanced**, try **GPU video encoding → Auto**. If the log reports encoder failures, compare a short clip using **CPU only**. The separate **Hardware acceleration** switch affects the app interface and requires a restart.
+
+## My queue or history looks different
+
+- After an interruption, a previously active job can appear as **Paused**. Check its status and restart the [queue](/docs/queue-and-history) when ready.
+- Completed jobs leave the queue by default. Look in **History**.
+- Under **Preferences → History & privacy**, check **Record history**, **Show in history** and the item and age limits. Re-enabling recording cannot recover entries that were never saved or were removed.
+
+## Installation or launch fails
+
+- **Windows or macOS blocks the app.** Confirm the installer came from the [official download page](/docs/download) and matches your system. On macOS, use the DMG for your processor and open the installed app from Applications. If a security warning persists, record its exact wording and seek support before proceeding.
+- **Linux AppImage will not launch.** Check the executable permission and run the AppImage from a terminal to see the error. If it reports a sandbox issue, check your distribution's user namespace and sandbox policies with your administrator.
+- **The window disappeared.** If **Start minimized** is enabled, restore the minimized window. If **Close to system tray** is enabled, choose **Show Cosmo Downloader** from the tray menu.
+- **An update is missing.** Check **Preferences → Updates & components → Automatically check for updates**. A manual check needs access to GitHub. If the updater still fails, [download the current version](/docs/download) for your platform.
+
+### Cosmo could not load your preferences
+
+If the profile folder is inaccessible, restore access and select **Retry**. **Continue safely** leaves the settings file untouched and suspends automatic cleanup, history and recent-search recording, and automatic updates. If offered, **Restore safe defaults** saves those protections and keeps a copy of the damaged settings. Avoid deleting the profile folder to fix a startup issue.
+
+For packaging and development errors, see [Build from source](/docs/build).
+
+## Report a problem
+
+Use **Copy line** or **Copy Logs** in the Logs tab. For large logs the viewer shows the most recent 256 KB, and copy actions include only visible text. Use **Open Folder** if you need earlier lines.
+
+[Open a GitHub issue](https://github.com/seckinaktunc/cosmo-downloader/issues) with the Cosmo version, operating system, selected format, steps to reproduce and a short error excerpt. Share a public example only if appropriate. Remove private links, access tokens, cookies, account names and personal file paths before posting.

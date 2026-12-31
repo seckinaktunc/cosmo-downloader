@@ -1,0 +1,60 @@
+---
+title: Queue and history
+description: Build a download queue, pick individual playlist items, retry failed transfers and find completed files.
+---
+
+**Queue** shows work waiting to run or already in progress. **History** records previews and download attempts when recording is enabled. A title can appear in both lists.
+
+## Build a queue
+
+1. [Load a video](/docs/getting-started) and choose its format and destination.
+2. Select the thumbnail in the bottom bar to open **Media overview**, then choose **Add to queue**.
+3. Repeat for the other links. You can mix audio and video exports in the same queue.
+4. Close the overview, open **Queue** and check the order. Select a pending row to edit its [export settings](/docs/export-settings).
+5. With a pending row selected, choose **Start download** to run the queue. A running queue can pick up newly added items automatically.
+
+By default Cosmo starts one download at a time. **Preferences → Downloads → Simultaneous downloads** lets you run up to five. Selecting a row for editing leaves the queue order unchanged.
+
+If the same video appears twice, select the specific queue row you want to change. From a preview, Cosmo checks the export settings and destination before reusing an existing job. If those differ, your duplicate preference applies.
+
+## Download a playlist
+
+Paste a supported playlist link to open the list. For YouTube, use the playlist page itself. A video link with both a video ID and a playlist ID opens that single video.
+
+- To queue every available item, choose an export preset and destination folder, then **Add all to queue**.
+- To pick a few items, hover over each row or focus it with the keyboard and use the **+** button.
+- To inspect one item, select its title. Use **Back to playlist** to return to the list.
+
+Cosmo leaves out unavailable entries. If **Review playlist items** appears, check the counts and choose **Add available items**. For repeated entries, choose **Skip duplicates** to avoid adding another copy or **Include duplicates** if you want the repeats. Your [duplicate preference](/docs/preferences#queue-order-and-duplicates) controls when Cosmo asks.
+
+## Change the order or remove items
+
+Drag a pending row to a new position among other pending rows. With the keyboard, focus a pending row, press **Space**, move it with the up and down arrows and press **Space** to drop it. **Escape** cancels the move.
+
+Hold **Ctrl** on Windows or Linux, or **Command** on macOS, and click rows to select several. Use **Delete** with the displayed count to remove the selection. **Clear** in the queue removes all inactive items, including pending ones.
+
+## Stop or retry a transfer
+
+| Goal | Action |
+| --- | --- |
+| Stop one download and let the queue continue | Hover over the active row or focus it, then choose **Skip**. |
+| Stop all active downloads | Select the progress button in the bottom bar and confirm **Yes, cancel**. Pending items stay in the queue until you start it again. |
+| Retry a failed item | Use **Retry** on its queue row. It returns to **Pending**. If the queue is idle, choose **Start download**. |
+| Recover after an interruption | Reopen **Queue**. Previously active items can appear as **Paused**. Select one and choose **Start download** to resume the queue. |
+
+## Find a file or repeat a download
+
+Completed items leave the queue by default. Open **History** and hover over an entry or focus it to reveal its actions.
+
+- **Completed** means Cosmo saved a file. Use **Open Media** to play it, **Open Folder** to locate it or **Requeue** to download it again.
+- **Fetched** means Cosmo loaded the media details. Choose **Add to Queue** to download it.
+- **Fetch Failed** means Cosmo could not load the details. Select that entry and choose **Start download** to retry the lookup.
+- **Failed** or **Cancelled** means the download did not finish. Review the [logs](#read-the-logs), adjust the settings if needed and choose **Requeue**.
+
+Removing a history entry leaves the downloaded file on disk. **Clear** in History also removes hidden entries once you confirm.
+
+## Read the logs
+
+Select a queue or history item and open **Logs** beside **Preferences**. Check the title and the **Queue**, **History** or **Preview** badge to make sure you're reading the right attempt.
+
+Scroll up for older messages. Use **Expand line** to read a long message, **Copy line** for one error or **Copy Logs** for the log. **Open Folder** here opens the log location. Review any text you share for private URLs, file paths and account details. See [troubleshooting](/docs/troubleshooting) for next steps.

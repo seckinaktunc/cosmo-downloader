@@ -1,0 +1,54 @@
+name: Website
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &website_paths
+      - 'website/**'
+      - 'src/renderer/**'
+      - 'src/shared/**'
+      - 'src/preload/**'
+      - 'src/main/services/localSearch.ts'
+      - 'src/main/utils/ipcResult.ts'
+      - 'tsconfig.web.json'
+      - 'package*.json'
+      - '.github/workflows/website.yml'
+  push:
+    branches: [main]
+    paths: *website_paths
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            website/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix website
+      - run: npm --prefix website run lint
+      - run: npm --prefix website test
+      - run: npm --prefix website run build:worker
+      - run: npm --prefix website run types:check
+      - name: Check desktop and phone interactions
+        working-directory: website
+        run: |
+          node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 3070 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:3070/ -o /dev/null
+          npm run test:demo

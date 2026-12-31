@@ -1,0 +1,101 @@
+/* Match the transparent 64px title bar and macOS inset in src/main/index.ts. */
+[data-window-controls] {
+  position: fixed;
+  inset: 0 0 auto auto;
+  z-index: 30;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  color: var(--foreground);
+  -webkit-app-region: no-drag;
+}
+
+[data-window-controls] button {
+  width: 46px;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transition-property: background-color, color;
+}
+
+[data-window-controls] button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+[data-window-controls] svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.6;
+}
+
+[data-window-controls] button:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+[data-window-controls]:not([data-platform='macOS']) [data-window-action='close']:hover {
+  background: #c42b1c;
+  color: white;
+}
+
+[data-window-controls][data-platform='Linux'] {
+  right: 16px;
+  gap: 10px;
+}
+
+:where([data-window-controls])[data-platform='Linux'] button {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+[data-window-controls][data-platform='macOS'] {
+  left: 12px;
+  right: auto;
+  color: #151515;
+}
+
+/* 20px hit targets put the first 12px light at (16, 26). */
+[data-window-controls][data-platform='macOS'] button {
+  width: 20px;
+  height: 28px;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+
+[data-window-controls][data-platform='macOS'] button:focus-visible {
+  outline-color: var(--foreground);
+}
+
+:where([data-window-controls])[data-platform='macOS'] [data-slot='button-content'] {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff5f57;
+}
+
+:where([data-window-controls])[data-platform='macOS'] [data-window-action='minimize'] span {
+  background: #febc2e;
+}
+
+:where([data-window-controls])[data-platform='macOS'] [data-window-action='maximize'] span {
+  background: #28c840;
+}
+
+:where([data-window-controls])[data-platform='macOS'] [data-window-action]:disabled span {
+  background: var(--muted-foreground);
+}
+
+:where([data-window-controls])[data-platform='macOS'] svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.5;
+  visibility: hidden;
+}
+
+:where([data-window-controls])[data-platform='macOS']:is(:hover, :focus-within) button:enabled svg {
+  visibility: visible;
+}

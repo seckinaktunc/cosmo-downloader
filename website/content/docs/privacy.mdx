@@ -1,0 +1,67 @@
+---
+title: Privacy
+description: Understand what Cosmo saves on your device, when it contacts other services and how to control your history, clipboard and browser cookies.
+---
+
+## Desktop app
+
+Cosmo Downloader works without a Cosmo account. The desktop app keeps its preferences, queue, history and logs on your computer. It has no built-in usage analytics, remote crash reporting or cloud sync.
+
+### When the app goes online
+
+| Action | What happens |
+| --- | --- |
+| Search online | The selected provider receives your search terms. Available providers are YouTube, YouTube Music and SoundCloud. Queue and history matches are calculated locally. |
+| Open a media link | The bundled yt-dlp tool requests media information from the source. Loading a preview can also request thumbnails or related files from the provider's image servers. |
+| Start a download | The source and its delivery services receive requests for media streams and related data. FFmpeg and ffprobe process and inspect files locally. Cosmo supplies Deno when yt-dlp needs a JavaScript runtime. |
+| Check for updates | Cosmo contacts GitHub for app and component versions. Downloads can also use GitHub's release asset servers. |
+
+Online services can see your IP address and the requests they receive. A media URL may contain an access token or identify a private resource. A preview can contact a site before you start downloading.
+
+In **Preferences → Updates & components**, turn off **Automatically check for updates** to stop startup checks. **Automatically update downloader engine** controls whether Cosmo installs available yt-dlp updates at startup. You can still check manually.
+
+### Clipboard and browser access
+
+Both automatic clipboard options start off on a new profile. Enabling either option under **Preferences → Search & clipboard** lets Cosmo read clipboard text while it is running, including in the tray.
+
+- **Automatically paste copied links** can put a copied HTTP or HTTPS link into an empty search field and trigger a preview.
+- **Clipboard metadata prefetch** can contact a copied link's destination in the background even if you never paste it into Cosmo.
+
+Leave both off to keep link entry manual. Use care when copying private or signed links.
+
+**Preferences → General → Browser to use for cookies** defaults to **None**. If you select a browser, yt-dlp can read its cookie store and present applicable cookies to the source when fetching metadata or media. This can associate requests with your signed-in account. Set the option back to **None** to stop using that browser for new requests.
+
+### Review or remove saved information
+
+| Data | Where to manage it |
+| --- | --- |
+| Search terms | In **Search & clipboard**, **Remember recent searches** controls future recording and visibility. Use **Clear recent searches** to remove saved terms. |
+| Media history | In **History & privacy**, disable **Record history** to stop new entries. **Show in history** only changes visibility. **Clear history** removes hidden entries too. |
+| Queue | Review and remove entries in **Queue**. Queue records can include source links, titles, output locations and job settings. |
+| Cached previews | **Advanced → Clear cache** clears cached media details and preview images. |
+| Logs | **Advanced → Log retention** controls automatic cleanup. Review logs for personal details before [sharing an excerpt](/docs/troubleshooting#report-a-problem). |
+| Downloaded files | Manage saved files in the destination folder. Clearing history or cached previews leaves media files in place. |
+
+New profiles retain up to 10 recent searches and 500 history entries, with no age limit for history. Log retention defaults to seven days. Lowering a history limit can remove older records, including hidden entries. Review the removal count before confirming.
+
+### Where local files live
+
+The installed app normally uses these profile folders.
+
+| System | Profile folder |
+| --- | --- |
+| Windows | `%APPDATA%\Cosmo Downloader` |
+| macOS | `~/Library/Application Support/Cosmo Downloader/` |
+| Linux | `~/.config/Cosmo Downloader/` or the configured XDG directory |
+
+The profile can include `settings.json`, `export-preferences.json`, `search.json`, `queue.json`, `history.json` and a `logs/` folder. Treat these files as private. Downloaded media goes to your selected destination, usually Downloads on first use. Cosmo creates a temporary working folder next to the output while a job runs.
+
+The Windows uninstaller offers optional cleanup of profile data, logs, caches, updater files and temporary remnants. Review which profiles you select. Media saved in your ordinary download folders stays in place.
+
+## Website and interactive demo
+
+Cloudflare serves this website and can process connection information and browser checks. The site uses GitHub for repository statistics, profile imagery and release information. Opening an installer link takes you to GitHub's download service.
+
+The [demo](/) uses sample results, simulated downloads and a simulated clipboard. It does not send media links or search terms to a video platform. Reloading the demo discards its sample queue, history and preferences. If browser storage is available, the site remembers whether you completed or skipped the tutorial under `cosmo:tutorial:v1`. Choose **Replay tutorial** to start again.
+
+For questions, [open a public issue](https://github.com/seckinaktunc/cosmo-downloader/issues) without including sensitive data.

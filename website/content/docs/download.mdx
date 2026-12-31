@@ -1,0 +1,43 @@
+---
+title: Download
+description: Get the latest Cosmo Downloader installer for Windows, macOS, or Linux. Choose the right Mac version, install the app, and check for updates.
+---
+
+import InstallerLinks from "@/components/InstallerLinks";
+
+Choose the installer for your computer. Cosmo includes yt-dlp, FFmpeg, FFprobe, and Deno, so you can start with just the app. The [browser demo](/) uses sample media and saves no files.
+
+<InstallerLinks />
+
+You can also find the installers under **Assets** on the [latest GitHub release](https://github.com/seckinaktunc/cosmo-downloader/releases/latest). The source archives are for [building Cosmo yourself](/docs/build).
+
+## Windows
+
+1. Open the file ending in `-setup.exe`.
+2. Choose an installation folder and the shortcuts you want.
+3. Finish the installer and open **Cosmo Downloader** using your shortcut or from the installation folder.
+
+## macOS
+
+Open the Apple menu and choose **About This Mac**. If **Chip** shows an Apple M-series chip, choose the Apple silicon file ending in `-mac-arm64.dmg`. If **Processor** shows Intel, choose `-mac-x64.dmg`.
+
+1. Open the disk image and drag **Cosmo Downloader** into **Applications**.
+2. Eject the disk image.
+3. Open **Cosmo Downloader** from **Applications**.
+
+## Linux
+
+The AppImage is for x64 systems. Save it in a folder where you want to keep the app. In your file manager, open its properties, allow it to run as a program, and double-click the file.
+
+For a terminal install, open that folder and run these commands with the exact filename you downloaded. This example uses version 2.0.0.
+
+```sh
+chmod +x cosmo-downloader-2.0.0.AppImage
+./cosmo-downloader-2.0.0.AppImage
+```
+
+Cosmo requires a working Chromium sandbox. If the AppImage fails to start, see [Troubleshooting](/docs/troubleshooting).
+
+## After installation
+
+Follow [Your first download](/docs/getting-started) to save a video or audio file. To check for updates later, open **Preferences** and select **Check for updates**. Cosmo can update yt-dlp separately. Deno and FFmpeg ship with app updates.

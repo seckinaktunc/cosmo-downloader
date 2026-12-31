@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#14254e"/>
+      <stop offset="1" stop-color="#79dbe2"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#267b99"/>
+      <stop offset="1" stop-color="#102548"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h640v214H0z"/>
+  <g fill="#f3fff2">
+    <circle cx="368" cy="129" r="53"/>
+    <circle cx="474" cy="50" r="3"/>
+    <circle cx="235" cy="103" r="2"/>
+    <circle cx="192" cy="53" r="3"/>
+    <circle cx="313" cy="31" r="2"/>
+    <circle cx="545" cy="96" r="2"/>
+  </g>
+  <path fill="url(#sea)" d="M0 213h640v147H0z"/>
+  <path fill="#91e6e4" d="m300 213 144 2-147 5 96 5-49 6 91 4-122 6 73 6-52 3 34 6-60 3 42-7-58-5 50-10-61-5 63-6z"/>
+  <path fill="#294e73" d="M640 100 532 164 505 183 429 213H640ZM0 90 94 124 151 161 179 163 264 213H0Z"/>
+  <path fill="#111c3c" d="M640 146 548 202 527 233 442 260 640 293ZM0 117 58 150 126 221 267 285 0 317Z"/>
+  <path fill="#091329" d="M0 279 69 251 182 321 238 326 287 360H0Z"/>
+</svg>

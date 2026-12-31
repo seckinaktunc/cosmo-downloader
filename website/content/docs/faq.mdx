@@ -1,0 +1,58 @@
+---
+title: Frequently asked questions
+description: Learn which sites Cosmo supports, how to save audio and playlists, and where to find your downloads.
+---
+
+## Can I download videos from the website?
+
+The [interactive demo](/) uses sample media. It lets you try the controls and follow a simulated download. To save a real file, [install Cosmo Downloader](/docs/download) on Windows, macOS or Linux. The desktop app includes yt-dlp, Deno, FFmpeg and ffprobe.
+
+## Which sites can I use?
+
+Use the search bar to search YouTube, YouTube Music or SoundCloud. For other sites, paste a direct media link. The [yt-dlp site list](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) is a starting point. Availability depends on the individual link, your access and the current version of yt-dlp.
+
+Cosmo needs a connection to search online, fetch details and download media. You can open previously saved files offline.
+
+## Does Cosmo require an account?
+
+You can use Cosmo without a Cosmo account. Some sources require you to sign in on their own site. If you have access to a restricted video, see [browser cookies](/docs/troubleshooting#the-site-asks-me-to-sign-in). Cosmo does not bypass DRM.
+
+## How do I save just the audio or part of a video?
+
+Select **MP3** for a smaller audio file or **WAV** for uncompressed audio. WAV preserves the decoded audio at a larger file size. It cannot recover detail the original recording has already lost.
+
+To save a clip, adjust **Start** and **End** in **Trim** before selecting **Start download**. You need a source with a known duration. See [Export settings](/docs/export-settings) for presets and format choices.
+
+## Can I download a playlist?
+
+Yes. Open a supported playlist link and review **Playlist items**. Add individual entries or choose **Add all to queue**. Cosmo identifies unavailable and duplicate entries so you can review what will be added. For a single video, use its direct link.
+
+## How many downloads can run at once?
+
+The default is one. In **Preferences → Downloads → Simultaneous downloads**, choose up to five. If several transfers slow each other down, reduce the number. The [queue and history guide](/docs/queue-and-history) covers reordering and retrying items.
+
+## Where did my file go?
+
+Open **History** and choose **Open Folder** on the completed item. The first destination is usually your system Downloads folder. Cosmo remembers the last folder by default, so check **Download location** in **Export Settings** before starting your next job.
+
+A **Fetched** entry means Cosmo read the media details. A **Completed** entry means it finished saving a file.
+
+## Can I remove history without deleting my files?
+
+Yes. **Preferences → History & privacy → Clear history** removes saved entries, including hidden ones. Your media files stay in their folders. Recent searches, logs and queue items have separate controls. See [Privacy](/docs/privacy) for details.
+
+## Can I download subtitles?
+
+Cosmo 2.0 has no subtitle export control.
+
+## How do I update Cosmo?
+
+Open **Preferences** and select **Check for updates**. Choose **Update now** if offered. Cosmo can update yt-dlp independently. Deno and FFmpeg ship with app updates. You can also [download the current installer](/docs/download).
+
+## Can I use Cosmo commercially?
+
+The project uses a [custom non-commercial license](https://github.com/seckinaktunc/cosmo-downloader/blob/main/LICENSE). Read its terms and contact the author for commercial permission.
+
+## Where can I get help?
+
+Try [Getting started](/docs/getting-started) for a first download or [Troubleshooting](/docs/troubleshooting) for an error. Before posting an issue, [remove private details from logs](/docs/troubleshooting#report-a-problem).
