@@ -7,13 +7,14 @@
 A high-performance video downloader for power users who value speed and aesthetics.
 
 [![Latest release](https://img.shields.io/github/v/release/seckinaktunc/cosmo-downloader?style=flat-square)](https://github.com/seckinaktunc/cosmo-downloader/releases)
-[![Platform](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-blue?style=flat-square)](#installation)
+[![Platform](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-blue?style=flat-square)](https://cosmodownloader.app/docs/download)
 [![License](https://img.shields.io/badge/license-Non--Commercial-orange?style=flat-square)](LICENSE)
 
 <p align="center">
-  <img src="docs/screenshots/main.png" alt="Export Settings" width="32%" />
-  <img src="docs/screenshots/settings.png" alt="Preferences" width="32%" />
-  <img src="docs/screenshots/logs.png" alt="Logs" width="32%" />
+  <img src="docs/screenshots/main.png" alt="Cosmo Downloader V2 showing all export settings for Rick Astley’s Never Gonna Give You Up" width="100%" />
+  <img src="docs/screenshots/settings.png" alt="Preferences including theme and ambient light controls" width="49%" />
+  <img src="docs/screenshots/logs.png" alt="Logs for the selected video" width="49%" />
+  <img src="docs/screenshots/compact.png" alt="Compact mode with the selected video, preset, save location and Start download button" width="73%" />
 </p>
 </div>
 
@@ -63,77 +64,9 @@ If it helps you, that's enough for me. If you have ideas, issues, or want to con
 - Auto-update checks via GitHub Releases
 - Editable per-video download location and filename rules
 
-## Installation
+## Documentation
 
-### Windows
-
-1. Grab the latest `cosmo-downloader-<version>-setup.exe` from the [Releases](https://github.com/seckinaktunc/cosmo-downloader/releases) page.
-2. Run the installer.
-3. Launch **Cosmo Downloader** from the Start Menu or your desktop.
-
-### macOS
-
-1. Grab `cosmo-downloader-<version>-mac-arm64.dmg` for Apple Silicon or `cosmo-downloader-<version>-mac-x64.dmg` for Intel from the [Releases](https://github.com/seckinaktunc/cosmo-downloader/releases) page.
-2. Open the DMG and drag **Cosmo Downloader** into `Applications`.
-3. Launch **Cosmo Downloader** from `Applications`.
-4. If macOS blocks the first launch, right-click the app and choose **Open** once, or allow it in **System Settings > Privacy & Security**.
-
-### Linux (x64)
-
-1. Grab the latest `cosmo-downloader-<version>.AppImage` from the [Releases](https://github.com/seckinaktunc/cosmo-downloader/releases) page.
-2. Mark it executable if needed: `chmod +x cosmo-downloader-<version>.AppImage`
-3. Run the AppImage.
-
-Packaged Windows, Linux, and macOS releases can check for updates on launch when a new release is available (can be disabled in Preferences).
-
-## Usage
-
-This guide describes the current source tree. An older installed release may have different settings.
-
-1. Paste a link into the input. Automatic paste and clipboard prefetch are off on new profiles. Enable either in Preferences to process copied HTTP or HTTPS links.
-2. Pick your format, codec, resolution, and bitrate (or you can leave everything on auto).
-3. Trim with in/out timecodes if you don't want to download the entire thing.
-4. Hit **Start Download**. That's it.
-
-See the [FAQ](docs/FAQ.md) for more.
-
-## Architecture
-
-Cosmo Downloader is a standard Electron app:
-
-- **Electron main process:** Download orchestration, queue, history, preferences, updates
-- **React + TypeScript + TailwindCSS** combination for UI
-- **yt-dlp:** Platform extraction and media retrieval (bundled)
-- **Deno:** Local JavaScript runtime passed to yt-dlp when required (bundled)
-- **FFmpeg + ffprobe:** Encoding, remuxing, trimming, and media inspection (bundled)
-
-State is managed with Zustand. IPC between main and renderer is fully typed. Tests are written in Vitest.
-
-## Roadmap
-
-- [x] Electron + React architecture
-- [x] FFmpeg integration
-- [x] Export Settings UI & implementation
-- [x] Preferences UI & implementation
-- [x] Browser selection for cookies
-- [x] Multi-platform downloader
-- [x] Audio extraction
-- [x] Thumbnail downloader
-- [x] Trimming with scrub previews
-- [x] Queueing
-- [x] Download history
-- [x] Clipboard detection
-- [x] Metadata prefetch
-- [x] Multi-language support
-- [x] Logs viewer
-- [x] Caching
-- [x] Windows build
-- [x] Linux build
-- [x] macOS build
-- [x] Parallel downloading
-- [x] Playlist support for sources that provide an entry list
-- [ ] Subtitle support
-- [ ] Automated tasks
+[Download and install Cosmo Downloader](https://cosmodownloader.app/docs/download) or [browse the documentation](https://cosmodownloader.app/docs) for setup, usage, troubleshooting, and release notes.
 
 ## Contributing
 
@@ -144,15 +77,3 @@ Issues and PRs welcome. For non-trivial changes, please open an issue first to d
 Released under a **[Custom Non-Commercial License](LICENSE)**. Personal use and modification are permitted; commercial use requires prior written permission.
 
 These terms cover Cosmo Downloader's original materials. Bundled third-party components retain their own licenses, including the GPL licenses for the yt-dlp and FFmpeg executables. See [Third-party notices](THIRD_PARTY_NOTICES.md) for the current bundled versions, license texts, and source information.
-
-## More
-
-- [Changelog](docs/CHANGELOG.md)
-- [Build from Source](docs/BUILD_FROM_SOURCE.md)
-- [Third-party notices](THIRD_PARTY_NOTICES.md)
-- [FAQ](docs/FAQ.md)
-- [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Disclaimer](docs/DISCLAIMER.md)
-- [Privacy Policy](docs/PRIVACY.md)
-- [Terms of Service](docs/TERMS.md)
-- [Contact](https://www.seckinaktunc.com)
