@@ -2,8 +2,10 @@ name: Quality
 
 on:
   pull_request:
+    paths-ignore: ['website/**']
   push:
     branches: [main]
+    paths-ignore: ['website/**']
   workflow_call:
   workflow_dispatch:
   schedule:

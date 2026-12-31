@@ -14,6 +14,7 @@ files:
   - '!out-v2/**/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!plan/**/*'
+  - '!website/**/*'
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,README.md,LICENSE}'
   - '!docs/**/*'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'

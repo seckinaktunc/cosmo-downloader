@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { release } from 'node:os';
 import { electronApp, optimizer, is } from '@electron-toolkit/utils';
 import { IPC_CHANNELS } from '../shared/ipc';
+import { EXPANDED_WINDOW_SIZE } from '../shared/windowGeometry';
 import { APP_ICON, APP_ID, APP_NAME } from './appIdentity';
 import { registerIpcHandlers } from './ipc/registerIpc';
 import { registerRenderer } from './ipc/rendererAccess';
@@ -113,10 +114,9 @@ function getWindowBackdropOptions(): Pick<
 
 function createWindow(settings: SettingsService, startMinimized = false): BrowserWindow {
   const window = new BrowserWindow({
-    width: 1180,
-    height: 825,
-    minWidth: 1180,
-    minHeight: 825,
+    ...EXPANDED_WINDOW_SIZE,
+    minWidth: EXPANDED_WINDOW_SIZE.width,
+    minHeight: EXPANDED_WINDOW_SIZE.height,
     title: APP_NAME,
     show: false,
     alwaysOnTop: settings.get().alwaysOnTop,

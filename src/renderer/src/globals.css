@@ -2,6 +2,7 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @source '.';
+@source not '../../../website';
 @custom-variant motion-safe (&:where(:root:not([data-reduce-motion]) *));
 @custom-variant motion-reduce (&:where(:root[data-reduce-motion] *));
 

@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import type { CompactModeRequest } from '../../shared/types';
+import { COMPACT_WINDOW_WIDTH } from '../../shared/windowGeometry';
 
 type ExpandedWindowState = {
   width: number;
@@ -12,8 +13,6 @@ type ExpandedWindowState = {
   maximized: boolean;
   fullScreen: boolean;
 };
-
-const COMPACT_WINDOW_WIDTH = 864;
 
 export class CompactWindowController {
   private contentHeight: number | null = null;
